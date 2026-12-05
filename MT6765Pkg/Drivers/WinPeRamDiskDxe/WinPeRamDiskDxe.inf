@@ -1,5 +1,7 @@
 ## @file
-#  Reads WinPE from the cache partition and registers its RAM disk.
+#  Boots \EFI\Boot\bootaa64.efi from the WinPE image stored in the eMMC
+#  'cache' partition, first through the RAM disk protocol and, when that fails,
+#  through a built-in FAT32 parser that loads the PE image from memory.
 ##
 
 [Defines]
@@ -35,7 +37,6 @@
 
 [Protocols]
   gEfiBlockIoProtocolGuid
-  gEfiPartitionInfoProtocolGuid
   gEfiRamDiskProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
 

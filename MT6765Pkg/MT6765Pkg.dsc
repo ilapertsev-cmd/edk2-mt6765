@@ -110,9 +110,25 @@
   # ARM General Interrupt Controller
   # MT6765 has a GICv3: distributor at 0x0C000000, redistributors at 0x0C080000.
   #
+  # The stock Redmi 9A device tree (blobs/dtb) describes the block as
+  #   GICD 0x0C000000 / 0x00040000
+  #   GICR 0x0C100000 / 0x00200000
+  # This platform keeps the long standing 0x0C080000 / 1 MiB discovery range:
+  # it is the value EDK2's ArmGicDxe has been using on this board, and the
+  # WinPeRamDiskDxe driver prints the GICR_TYPER of both the configured base and
+  # the device tree base on every boot so the choice can be verified on the
+  # phone without reflashing.
+  #
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x0C000000
   gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x00000000
   gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x0C080000
+
+  #
+  # No SBSA generic watchdog is implemented: GTDT must advertise zero platform
+  # timers (PlatformTimerCount = 0) instead of the two Juno watchdogs that the
+  # ArmPlatformPkg defaults would emit with PcdWatchdogCount = 2.
+  #
+  gArmPlatformTokenSpaceGuid.PcdWatchdogCount|0x0
 
   # ARM generic timer PPIs. Linux DTs use the relative numbers 13/14/11/10,
   # EDK2 wants the absolute GIC INTIDs: 16 + 13/14/11/10 = 29/30/27/26.
