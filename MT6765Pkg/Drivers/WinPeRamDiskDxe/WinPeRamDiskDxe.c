@@ -43,8 +43,6 @@
 #include <Protocol/RamDisk.h>
 #include <Protocol/SimpleFileSystem.h>
 
-#include <Guid/RamDiskHdd.h>
-
 #include <Uefi/UefiGpt.h>
 
 #include <Configuration/WinPeRamDisk.h>
