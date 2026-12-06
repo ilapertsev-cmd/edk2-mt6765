@@ -1145,6 +1145,8 @@ WinPeFindCachePartition (
 
 /**
   Find the cache partition, retrying while DXE is still bringing the eMMC up.
+  If GPT parsing fails after retries, fall back to probing known LBAs from the
+  stock scatter file (cache @ 0x3FB000, userdata @ 0x3310000) for a FAT32 VBR.
 **/
 STATIC
 EFI_STATUS
@@ -1153,8 +1155,15 @@ WinPeFindCachePartitionWithRetry (
   OUT EFI_LBA                *StartLbaOut
   )
 {
-  EFI_STATUS  Status;
-  UINTN       Attempt;
+  EFI_STATUS             Status;
+  UINTN                  Attempt;
+  EFI_STATUS             DiskStatus;
+  EFI_HANDLE             *BlockHandles;
+  UINTN                  BlockCount;
+  UINTN                  Index;
+  EFI_BLOCK_IO_PROTOCOL  *DiskIo;
+  UINT8                  VbrSector[WINPE_CACHE_BLOCK_SIZE];
+  UINT16                 Signature;
 
   Status = EFI_NOT_FOUND;
   for (Attempt = 0; Attempt < WINPE_DISK_RETRIES; Attempt++) {
@@ -1173,7 +1182,102 @@ WinPeFindCachePartitionWithRetry (
     gBS->Stall (WINPE_HALT_STALL_US);
   }
 
-  return Status;
+  //
+  // Fallback: probe known LBAs from the stock scatter file for a FAT32 VBR.
+  //
+  WinPePrint (L"[2] GPT search failed, probing fallback LBAs from scatter...\n");
+
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiBlockIoProtocolGuid,
+                  NULL,
+                  &BlockCount,
+                  &BlockHandles
+                  );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  for (Index = 0; Index < BlockCount; Index++) {
+    if (EFI_ERROR (gBS->HandleProtocol (
+                    BlockHandles[Index],
+                    &gEfiBlockIoProtocolGuid,
+                    (VOID **)&DiskIo
+                    )))
+    {
+      continue;
+    }
+
+    if ((DiskIo->Media == NULL) ||
+        !DiskIo->Media->MediaPresent ||
+        DiskIo->Media->LogicalPartition ||
+        (DiskIo->Media->BlockSize != WINPE_CACHE_BLOCK_SIZE))
+    {
+      continue;
+    }
+
+    //
+    // Try cache fallback LBA 0x3FB000.
+    //
+    if ((DiskIo->Media->LastBlock >= (WINPE_CACHE_LBA_FALLBACK + WINPE_RAMDISK_SECTORS - 1))) {
+      DiskStatus = DiskIo->ReadBlocks (
+                            DiskIo,
+                            DiskIo->Media->MediaId,
+                            WINPE_CACHE_LBA_FALLBACK,
+                            WINPE_CACHE_BLOCK_SIZE,
+                            VbrSector
+                            );
+      if (!EFI_ERROR (DiskStatus)) {
+        Signature = (UINT16)((UINT16)VbrSector[0x1FE] | ((UINT16)VbrSector[0x1FF] << 8));
+        WinPePrint (
+          L"[2] fallback cache LBA %Lu: signature 0x%04x %s\n",
+          (UINT64)WINPE_CACHE_LBA_FALLBACK,
+          (UINT32)Signature,
+          (Signature == WINPE_FAT_VBR_SIGNATURE) ? L"(FAT32 VBR OK)" : L"(NO 55AA)"
+          );
+        if (Signature == WINPE_FAT_VBR_SIGNATURE) {
+          *DiskIoOut   = DiskIo;
+          *StartLbaOut = WINPE_CACHE_LBA_FALLBACK;
+          FreePool (BlockHandles);
+          WinPePrint (L"[2] using fallback cache LBA %Lu (FAT32 VBR detected)\n", (UINT64)WINPE_CACHE_LBA_FALLBACK);
+          return EFI_SUCCESS;
+        }
+      }
+    }
+
+    //
+    // Try userdata fallback LBA 0x3310000.
+    //
+    if ((DiskIo->Media->LastBlock >= (WINPE_USERDATA_LBA_FALLBACK + WINPE_RAMDISK_SECTORS - 1))) {
+      DiskStatus = DiskIo->ReadBlocks (
+                            DiskIo,
+                            DiskIo->Media->MediaId,
+                            WINPE_USERDATA_LBA_FALLBACK,
+                            WINPE_CACHE_BLOCK_SIZE,
+                            VbrSector
+                            );
+      if (!EFI_ERROR (DiskStatus)) {
+        Signature = (UINT16)((UINT16)VbrSector[0x1FE] | ((UINT16)VbrSector[0x1FF] << 8));
+        WinPePrint (
+          L"[2] fallback userdata LBA %Lu: signature 0x%04x %s\n",
+          (UINT64)WINPE_USERDATA_LBA_FALLBACK,
+          (UINT32)Signature,
+          (Signature == WINPE_FAT_VBR_SIGNATURE) ? L"(FAT32 VBR OK)" : L"(NO 55AA)"
+          );
+        if (Signature == WINPE_FAT_VBR_SIGNATURE) {
+          *DiskIoOut   = DiskIo;
+          *StartLbaOut = WINPE_USERDATA_LBA_FALLBACK;
+          FreePool (BlockHandles);
+          WinPePrint (L"[2] using fallback userdata LBA %Lu (FAT32 VBR detected)\n", (UINT64)WINPE_USERDATA_LBA_FALLBACK);
+          return EFI_SUCCESS;
+        }
+      }
+    }
+  }
+
+  FreePool (BlockHandles);
+  WinPePrint (L"[2] fallback probing also failed\n");
+  return EFI_NOT_FOUND;
 }
 
 /**
@@ -2776,6 +2880,33 @@ WinPeRamDiskEntryPoint (
   WinPeReportRng ();
   WinPeReportBlockIo ();
 
+  //
+  // Force-connect all BlockIo handles so MmcDxe installs BlockIo on the eMMC
+  // and PartitionDxe/FatDxe create child handles with the partition GPTs.
+  //
+  {
+    EFI_STATUS             Status;
+    EFI_HANDLE             *BlockHandles;
+    UINTN                  BlockCount;
+    UINTN                  Index;
+
+    Status = gBS->LocateHandleBuffer (
+                    ByProtocol,
+                    &gEfiBlockIoProtocolGuid,
+                    NULL,
+                    &BlockCount,
+                    &BlockHandles
+                    );
+    if (!EFI_ERROR (Status)) {
+      WinPePrint (L"[1] ConnectController on %u BlockIo handle(s)...\n", (UINT32)BlockCount);
+      for (Index = 0; Index < BlockCount; Index++) {
+        gBS->ConnectController (BlockHandles[Index], NULL, NULL, TRUE);
+      }
+      FreePool (BlockHandles);
+    }
+    EfiBootManagerConnectAll ();
+  }
+
   WinPeDrawProgress (35, "[2] Locating eMMC cache partition...");
   Status = WinPeFindCachePartitionWithRetry (&DiskIo, &CacheStartLba);
   WinPePrint (
@@ -2791,12 +2922,38 @@ WinPeRamDiskEntryPoint (
     // Uses 720x1600 panel, stride 736 (PcdMipiFrameBufferStride from 13bfbb1).
     //
     {
-      CHAR8  AsciiStatus[128];
+      CHAR8  AsciiStatus[256];
+      EFI_STATUS  LocStatus;
+      EFI_HANDLE  *Handles;
+      UINTN       HandleCount;
+
+      LocStatus = gBS->LocateHandleBuffer (
+                          ByProtocol,
+                          &gEfiBlockIoProtocolGuid,
+                          NULL,
+                          &HandleCount,
+                          &Handles
+                          );
+      if (EFI_ERROR (LocStatus)) {
+        HandleCount = 0;
+      } else {
+        FreePool (Handles);
+      }
+
       AsciiSPrint (AsciiStatus, sizeof (AsciiStatus),
-        "\n[FATAL] Stage 2 failed: WinPeFindCachePartitionWithRetry returned %r (0x%x)\n"
-        "CacheStartLba = %Lu\n"
-        "Check eMMC GPT for partition named 'cache' (>= 320 MiB).\n",
-        Status, (UINT32)Status, (UINT64)CacheStartLba);
+        "============================================================\n"
+        " FATAL: Stage 2 failed to find 'cache' partition\n"
+        " WinPeFindCachePartitionWithRetry returned %r (0x%08x)\n"
+        " CacheStartLba = %Lu\n"
+        " Found BlockIo devices: %u\n"
+        " eMMC GPT fallback: LBA %Lu (cache) / %Lx (userdata)\n"
+        " Check eMMC partition table for partition named 'cache'\n"
+        " (>= 320 MiB, ext4 default) or use scatter file LBA 0x3FB000.\n"
+        "============================================================",
+        Status, (UINT32)Status, (UINT64)CacheStartLba,
+        (UINT32)HandleCount,
+        WINPE_CACHE_LBA_FALLBACK, WINPE_USERDATA_LBA_FALLBACK
+        );
       AsciiPrint ("%a", AsciiStatus);
       SerialPortWrite ((UINT8 *)AsciiStatus, AsciiStrLen (AsciiStatus));
     }

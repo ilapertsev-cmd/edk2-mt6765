@@ -244,6 +244,8 @@
   MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
   MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
   FatPkg/EnhancedFatDxe/Fat.inf
+  MdeModulePkg/Universal/Disk/MmcHostDxe/MmcHostDxe.inf
+  MdeModulePkg/Universal/Disk/MmcDxe/MmcDxe.inf
 
   #
   # ACPI Support
