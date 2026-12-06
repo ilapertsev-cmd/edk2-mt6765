@@ -15,6 +15,7 @@
 
 [LibraryClasses]
   ArmLib
+  BaseLib
   BaseMemoryLib
   PcdLib
   IoLib
