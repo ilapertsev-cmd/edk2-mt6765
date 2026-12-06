@@ -353,6 +353,53 @@ DefaultExceptionHandler (
       ));
   }
 
+  //
+  // The register/stack dump above is taller than the 720x1600 panel, so the
+  // framebuffer console scrolls and clears its beginning.  Repeat the values
+  // needed to identify the fault as the very last lines on screen.
+  //
+#ifndef MDEPKG_NDEBUG
+  {
+    CHAR8  *Pdb;
+    UINTN  ImageBase;
+    UINTN  PeCoffSizeOfHeader;
+
+    Pdb = GetImageName (
+            SystemContext.SystemContextAArch64->ELR,
+            &ImageBase,
+            &PeCoffSizeOfHeader
+            );
+    DEBUG ((DEBUG_ERROR, "\n=== EXCEPTION SUMMARY ===\n"));
+    if (Pdb != NULL) {
+      DEBUG ((
+        DEBUG_ERROR,
+        "PC 0x%012lx (0x%012lx+0x%08x) %a\n",
+        SystemContext.SystemContextAArch64->ELR,
+        ImageBase,
+        SystemContext.SystemContextAArch64->ELR - ImageBase,
+        Pdb
+        ));
+    } else {
+      DEBUG ((DEBUG_ERROR, "PC 0x%012lx\n", SystemContext.SystemContextAArch64->ELR));
+    }
+
+    DEBUG ((
+      DEBUG_ERROR,
+      "ELR 0x%016lx  ESR 0x%08lx  FAR 0x%016lx\n",
+      SystemContext.SystemContextAArch64->ELR,
+      SystemContext.SystemContextAArch64->ESR,
+      SystemContext.SystemContextAArch64->FAR
+      ));
+    DEBUG ((
+      DEBUG_ERROR,
+      "EC 0x%02x  ISS 0x%08x  SP 0x%016lx\n",
+      (SystemContext.SystemContextAArch64->ESR & 0xFC000000) >> 26,
+      SystemContext.SystemContextAArch64->ESR & 0x1FFFFFF,
+      SystemContext.SystemContextAArch64->SP
+      ));
+  }
+#endif
+
   ASSERT (FALSE);
   CpuDeadLoop ();
 }
