@@ -2784,6 +2784,22 @@ WinPeRamDiskEntryPoint (
     );
   if (EFI_ERROR (Status)) {
     WinPeDrawProgressInternal (35, "[2] ERROR: 'cache' partition not found", TRUE);
+
+    //
+    // Force visible ASCII status directly on GOP framebuffer below the red bar.
+    // Uses 720x1600 panel, stride 736 (PcdMipiFrameBufferStride from 13bfbb1).
+    //
+    {
+      CHAR8  AsciiStatus[128];
+      AsciiSPrint (AsciiStatus, sizeof (AsciiStatus),
+        "\n[FATAL] Stage 2 failed: WinPeFindCachePartitionWithRetry returned %r (0x%x)\n"
+        "CacheStartLba = %Lu\n"
+        "Check eMMC GPT for partition named 'cache' (>= 320 MiB).\n",
+        Status, (UINT32)Status, (UINT64)CacheStartLba);
+      AsciiPrint ("%a", AsciiStatus);
+      SerialPortWrite ((UINT8 *)AsciiStatus, AsciiStrLen (AsciiStatus));
+    }
+
     WinPeHalt (L"partition 'cache' was not found on the eMMC");
     return Status;
   }
