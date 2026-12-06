@@ -80,13 +80,23 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     /* BootShim copies the 2 MB FD to 0x50000000; keep the tested 16 MB window */
     { "UEFI FD",               0x50000000, 0x01000000, AddMem, SYS_MEM, SYS_MEM_CAP, BsCode, WRITE_BACK      }, /*   16 MB */
 
-    { "HLOS High",             0x51000000, 0x19C50000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*  413 MB */
+    { "HLOS High",             0x51000000, 0x0D605000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*  214 MB */
 
     /* Preserve the fixed WinPE RAM-disk window for a preloaded image. */
     { "WinPE RAM Disk",        0x6AC50000, 0x14000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN }, /*  320 MB */
 
-    /* LK framebuffer carve-out; PcdMipiFrameBufferAddress = 0x5e605000 */
-    { "Display Reserved",      0x5e605000, 0x013B0000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_COMBINEABLE   },
+    /*
+     * Display carve-outs.  The LK framebuffer has been reported both at
+     * 0x7EC50000 (PcdMipiFrameBufferAddress) and at 0x5E605000 (the value the
+     * stock dtbo records in atag,videolfb-fb_base_l).  Both are mapped as
+     * device memory so that whichever address the controller really scans out
+     * is writable, and neither can be handed to the UEFI allocator.
+     */
+    { "Display Reserved",      0x5E605000, 0x013B0000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_COMBINEABLE   },
+    { "Display Reserved High", 0x7EC50000, 0x013B0000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_COMBINEABLE   },
+
+    /* Remainder of HLOS High above the display carve-out. */
+    { "HLOS High Tail",        0x5F9B5000, 0x0B29B000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*  178 MB */
 
     /* Upper 1 GB of the 2 GB DDR */
     { "HLOS Extended",         0x80000000, 0x40000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*    1 GB */

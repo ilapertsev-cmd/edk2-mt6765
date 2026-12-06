@@ -13,6 +13,8 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Uefi.h>
 
+#include <Configuration/DisplayTrigger.h>
+
 /// Defines
 #define VNBYTES(bpix) (1 << (bpix)) / 8
 #define VNBITS(bpix) (1 << (bpix))
@@ -20,10 +22,6 @@
 #define FB_BITS_PER_PIXEL (32)
 #define FB_BYTES_PER_PIXEL (FB_BITS_PER_PIXEL / 8)
 #define FB_PIXELS_PER_SCANLINE  (736U)
-
-// MT6765 DISP_OVL0 layer-0 pitch reg; BIT28 enables const blend so panel pipeline ignores framebuffers byt3 as a pixel alphachan
-#define MT6765_DISP_OVL0_PITCH0  (0x1400B000U + 0x44U)
-#define MT6765_OVL_CONST_BLEND   (1U << 28)
 
 enum video_log2_bpp {
   VIDEO_BPP1 = 0,
@@ -89,10 +87,10 @@ DisplayDisablePixelAlpha (
     VOID
     )
 {
-  MmioOr32 (MT6765_DISP_OVL0_PITCH0, MT6765_OVL_CONST_BLEND);
+  MmioOr32 (MT6765_OVL_PITCH0, MT6765_OVL_PITCH_CONST_BLEND);
   DEBUG ((EFI_D_INFO,
           "SimpleFbDxe: OVL0 constant blend enabled at 0x%08x\n",
-          MT6765_DISP_OVL0_PITCH0));
+          MT6765_OVL_PITCH0));
 }
 
 STATIC
@@ -173,11 +171,15 @@ DisplayBlt(
       DestinationX, DestinationY, Width, Height, Delta);
 
   /* The framebuffer is mapped write-back, so clean the cache lines before
-   * the display controller (which is not cache-coherent) scans them out. */
+   * the display controller (which is not cache-coherent) scans them out.
+   * The panel itself is in DSI command mode, so we also have to kick the
+   * OVL0 -> RDMA0 -> DSI0 pipeline or the old LK logo stays on screen. */
   if (!RETURN_ERROR(Status)) {
-    WriteBackInvalidateDataCacheRange(
-        (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
-        mDisplay.Mode->FrameBufferSize);
+    Mt6765DisplayFlush (
+        (UINT32)(UINTN)mDisplay.Mode->FrameBufferBase,
+        (UINT32)(mFrameBufferPixelsPerScanLine * FB_BYTES_PER_PIXEL),
+        mDisplay.Mode->Info->HorizontalResolution,
+        mDisplay.Mode->Info->VerticalResolution);
   }
 
   gBS->RestoreTPL(Tpl);
@@ -199,23 +201,42 @@ SimpleFbDxeInitialize(
   UINT32 MipiFrameBufferWidth  = FixedPcdGet32(PcdMipiFrameBufferWidth);
   UINT32 MipiFrameBufferHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
   UINT32 LineLength            = FixedPcdGet32(PcdMipiFrameBufferStride);
+  UINT32 HwFrameBufferAddr;
 
   if (MipiFrameBufferAddr == 0 || MipiFrameBufferWidth == 0 || MipiFrameBufferHeight == 0) {
     DEBUG((EFI_D_ERROR, "SimpleFbDxe: Invalid FrameBuffer parameters\n"));
     return EFI_DEVICE_ERROR;
   }
 
-  if (MipiFrameBufferAddr != 0x5e605000 ||
-      MipiFrameBufferWidth != 720 ||
+  //
+  // LK already programmed DISP_OVL0 layer 0 with the buffer it painted the
+  // boot logo into.  Prefer that address: if it disagrees with the compiled in
+  // PCD, writing to the PCD would go to memory the display controller never
+  // scans out (which looks exactly like a frozen LK logo).
+  //
+  HwFrameBufferAddr = Mt6765ProbeFrameBuffer ();
+  if (HwFrameBufferAddr != 0 && HwFrameBufferAddr != MipiFrameBufferAddr) {
+    DEBUG((EFI_D_WARN,
+           "SimpleFbDxe: OVL0 scans 0x%08X, PCD says 0x%08X; using hardware value\n",
+           HwFrameBufferAddr,
+           MipiFrameBufferAddr));
+    MipiFrameBufferAddr = HwFrameBufferAddr;
+  } else {
+    DEBUG((EFI_D_INFO,
+           "SimpleFbDxe: OVL0 frame buffer 0x%08X (PCD 0x%08X)\n",
+           HwFrameBufferAddr,
+           MipiFrameBufferAddr));
+  }
+
+  if (MipiFrameBufferWidth != 720 ||
       MipiFrameBufferHeight != 1600 ||
       LineLength != (FB_PIXELS_PER_SCANLINE * FB_BYTES_PER_PIXEL)) {
-    DEBUG((EFI_D_ERROR,
-           "SimpleFbDxe: dandelion framebuffer mismatch: base=0x%08X %ux%u stride=%u\n",
+    DEBUG((EFI_D_WARN,
+           "SimpleFbDxe: unexpected dandelion mode: base=0x%08X %ux%u stride=%u\n",
            MipiFrameBufferAddr,
            MipiFrameBufferWidth,
            MipiFrameBufferHeight,
            LineLength));
-    return EFI_DEVICE_ERROR;
   }
 
   if (mDisplay.Mode == NULL) {
@@ -268,15 +289,45 @@ SimpleFbDxeInitialize(
   mDisplay.Mode->FrameBufferSize = FrameBufferSize;
 
   DisplayDisablePixelAlpha ();
-  // Clear the full LK pitch, including the 16 padding pixels per scanline.
-  ZeroMem (
-    (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
-    mDisplay.Mode->FrameBufferSize
-    );
+
+  //
+  // Paint an unmistakable test pattern: dark blue background with a white
+  // square in the middle.  If this shows up the GOP path, the frame buffer
+  // address and the DSI frame trigger all work; if the Redmi logo stays, the
+  // panel is still being fed from somewhere else.
+  //
+  {
+    UINT32 *Row;
+    UINT32  X;
+    UINT32  Y;
+    UINT32  PitchPixels = LineLength / FB_BYTES_PER_PIXEL;
+
+    for (Y = 0; Y < MipiFrameBufferHeight; Y++) {
+      Row = (UINT32 *)(UINTN)(mDisplay.Mode->FrameBufferBase + (UINT64)Y * LineLength);
+      for (X = 0; X < PitchPixels; X++) {
+        Row[X] = 0x00002266U; // BGRA dark blue
+      }
+    }
+
+    for (Y = 750; Y < 850; Y++) {
+      Row = (UINT32 *)(UINTN)(mDisplay.Mode->FrameBufferBase + (UINT64)Y * LineLength);
+      for (X = 310; X < 410; X++) {
+        Row[X] = 0x00FFFFFFU; // BGRA white
+      }
+    }
+  }
+
   WriteBackInvalidateDataCacheRange (
     (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
     mDisplay.Mode->FrameBufferSize
     );
+
+  // Command mode panel: without this kick nothing is ever transmitted.
+  Mt6765DisplayKick (
+    (UINT32)MipiFrameBufferAddr,
+    LineLength,
+    MipiFrameBufferWidth,
+    MipiFrameBufferHeight);
 
   // config blt
   Status = FrameBufferBltConfigure(

@@ -9,6 +9,8 @@
 #include <Resources/font5x12.h>
 #include <Resources/FbColor.h>
 
+#include <Configuration/DisplayTrigger.h>
+
 #include "FrameBufferSerialPortLib.h"
 
 FBCON_POSITION m_Position;
@@ -21,6 +23,31 @@ UINTN gWidth = FixedPcdGet32(PcdMipiFrameBufferWidth);
 UINTN gHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
 UINTN gBpp = FixedPcdGet32(PcdMipiFrameBufferPixelBpp);
 UINTN gStride = FixedPcdGet32(PcdMipiFrameBufferStride);
+
+//
+// Physical frame buffer the display controller actually scans out.  LK leaves
+// DISP_OVL0 layer 0 pointing at the buffer it painted the boot logo into, so we
+// ask the hardware first and only fall back to the PCD when the register does
+// not hold a sane DRAM address.
+//
+STATIC UINTN mFrameBufferBase = 0;
+
+STATIC
+UINTN
+FbConFrameBufferBase (
+  VOID
+  )
+{
+  if (mFrameBufferBase == 0) {
+    UINT32 Probed = Mt6765ProbeFrameBuffer ();
+
+    mFrameBufferBase = (Probed != 0)
+      ? (UINTN)Probed
+      : (UINTN)FixedPcdGet32(PcdMipiFrameBufferAddress);
+  }
+
+  return mFrameBufferBase;
+}
 
 // Module-used internal routine
 void FbConPutCharWithFactor
@@ -104,7 +131,7 @@ void ResetFb(void)
 {
 	// Clear the visible screen and the LK scanline padding.
 	SetMem(
-		(VOID *)(UINTN)FixedPcdGet32(PcdMipiFrameBufferAddress),
+		(VOID *)FbConFrameBufferBase(),
 		gStride * gHeight,
 		0
 	);
@@ -166,7 +193,7 @@ paint:
 	BOOLEAN intstate = ArmGetInterruptState();
 	ArmDisableInterrupts();
 
-	Pixels = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
+	Pixels = (void*)FbConFrameBufferBase();
 	Pixels += m_Position.y * (gStride * FONT_HEIGHT);
 	Pixels += m_Position.x * scale_factor * ((gBpp / 8) * (FONT_WIDTH + 1));
 
@@ -335,7 +362,7 @@ void FbConDrawglyph
 
 void FbConScrollUp(void)
 {
-	UINT32 *Pixels = (UINT32 *)FixedPcdGet32(PcdMipiFrameBufferAddress);
+	UINT32 *Pixels = (UINT32 *)FbConFrameBufferBase();
 	UINTN PixelsPerScanLine = gStride / (gBpp / 8);
 	UINTN RowBytes = gWidth * (gBpp / 8);
 	UINTN ScrollRows = gHeight - FONT_HEIGHT;
@@ -358,16 +385,16 @@ void FbConScrollUp(void)
 
 void FbConFlush(void)
 {
-	unsigned total_x, total_y;
-	unsigned bytes_per_bpp;
+	UINTN Base = FbConFrameBufferBase();
 
-	total_x = gWidth;
-	total_y = gHeight;
-	bytes_per_bpp = gStride;
-
-	WriteBackInvalidateDataCacheRange(
-		(void*)FixedPcdGet32(PcdMipiFrameBufferAddress),
-		(bytes_per_bpp * total_y)
+	/* Push the glyph writes out of the data cache and kick the OVL0 -> RDMA0 ->
+	 * DSI0 pipeline.  The panel runs in DSI command mode, so without the kick
+	 * nothing is transmitted and the LK logo is the last frame it ever shows. */
+	Mt6765DisplayFlush(
+		(UINT32)Base,
+		(UINT32)gStride,
+		(UINT32)gWidth,
+		(UINT32)gHeight
 	);
 }
 

@@ -1,10 +1,24 @@
 # Status
 
-The dandelion build uses the 720x1600 LK framebuffer at `0x5e605000`. Its
-visible width is 720 pixels and its scanline pitch is 736 pixels (2944 bytes).
-BootShim marks its entry with an 8-pixel green stripe; the framebuffer serial
-library then clears the screen and flushes text diagnostics in white. SimpleFb
-and LogoDxe are omitted because they are unreliable with the MTK framebuffer.
+The dandelion build uses the 720x1600 LK framebuffer. Its visible width is 720
+pixels and its scanline pitch is 736 pixels (2944 bytes). The compile-time base
+is `0x7EC50000` (`PcdMipiFrameBufferAddress`), but both SimpleFbDxe and
+FrameBufferSerialPortLib first read `DISP_OVL0` layer 0 `ADDR0` and use the
+address the display controller is really scanning out, so a wrong constant
+cannot leave the panel on a stale frame.
+
+The panel is a DSI **command mode** panel (`nt35695B_fhd_dsi_cmd_auo_rt5081`),
+so writing pixels into DRAM is not enough: every refresh also re-arms
+`DISP_OVL0` -> `DISP_RDMA0` (0x1400D000, not 0x1400C000 which is `OVL0_2L`) and
+pulses `DSI_START` (0x14014000). That logic lives in
+`MT6765Pkg/Include/Configuration/DisplayTrigger.h` and is called from every GOP
+`Blt` and from the framebuffer console flush. At GOP init the driver paints a
+dark blue screen with a white square so the panel state is unambiguous.
+
+BootShim marks its entry with an 8-pixel green stripe at the address recorded in
+the stock dtbo (`0x5E605000`); the framebuffer serial library then clears the
+screen and flushes text diagnostics in white. SimpleFb and LogoDxe are omitted
+because they are unreliable with the MTK framebuffer.
 
 UEFI Fastboot and its WinPE-specific provider have been removed. The platform
 now includes a polling, read-only MSDC0 host for eMMC and the standard EDK2
