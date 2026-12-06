@@ -30,6 +30,12 @@ enum FbConMsgType {
 
 void ResetFb(void);
 
+VOID
+EFIAPI
+FrameBufferSerialPortClearScreen (
+  VOID
+  );
+
 UINTN
 EFIAPI
 SerialPortWriteCritical

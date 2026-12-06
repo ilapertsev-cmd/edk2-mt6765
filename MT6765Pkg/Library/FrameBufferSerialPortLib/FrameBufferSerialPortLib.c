@@ -80,6 +80,15 @@ void ResetFb(void)
 		Pixels[i] = 0;
 }
 
+VOID
+EFIAPI
+FrameBufferSerialPortClearScreen (
+  VOID
+  )
+{
+  ResetFb ();
+}
+
 void FbConReset(void)
 {
 	// Reset position.
