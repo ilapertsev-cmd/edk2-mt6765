@@ -15,6 +15,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 
 #include <Protocol/DevicePath.h>
+#include <Protocol/BlockIo.h>
 #include <Protocol/MmcHost.h>
 
 #define MSDC0_BASE                 0x11230000U
@@ -749,7 +750,7 @@ Msdc0ReadOnlyEntryPoint (
   Status = gBS->InstallProtocolInterface (
                   &mMmcHostHandle,
                   &gEmbeddedMmcHostProtocolGuid,
-                  EFI_NATIVE_INTERFACE,
+                  EFI_BLOCK_IO_PROTOCOL,
                   &mMmcHost
                   );
   if (EFI_ERROR (Status)) {
