@@ -38,6 +38,7 @@
 [Protocols]
   gEfiBlockIoProtocolGuid
   gEfiGraphicsOutputProtocolGuid
+  gEfiLoadedImageProtocolGuid
   gEfiRamDiskProtocolGuid
   gEfiRngProtocolGuid
   gEfiSimpleFileSystemProtocolGuid

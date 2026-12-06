@@ -27,6 +27,7 @@
 **/
 
 #include <Protocol/GraphicsOutput.h>
+#include <Protocol/LoadedImage.h>
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -77,6 +78,22 @@
 // the CPU exception dump below it so the first lines are never hidden.
 //
 #define WINPE_CONSOLE_TOP_MARGIN     15
+#define WINPE_CONSOLE_LOG_MAX_ROW    43
+#define WINPE_CONSOLE_GLYPH_WIDTH    8
+#define WINPE_CONSOLE_GLYPH_HEIGHT   19
+
+//
+// Graphical progress bar geometry and colours (720x1600 Redmi 9A panel).
+//
+#define WINPE_FB_DEFAULT_WIDTH       720U
+#define WINPE_FB_DEFAULT_HEIGHT      1600U
+#define WINPE_PROGRESS_BAR_WIDTH     500U
+#define WINPE_PROGRESS_BAR_HEIGHT    30U
+#define WINPE_PROGRESS_BAR_Y         850U
+#define WINPE_PROGRESS_BORDER_PX     2U
+#define WINPE_PROGRESS_STATUS_ROW    48U
+#define WINPE_PROGRESS_STATUS_Y      895U
+#define WINPE_PROGRESS_STATUS_H      64U
 
 //
 // FAT32 parser limits.
@@ -108,16 +125,185 @@
 #define WINPE_GICR_BASE              0x0C100000ULL
 #define WINPE_GICR_TYPER_OFFSET      0x0008
 
-STATIC BOOLEAN  mSerialFallback;
+STATIC BOOLEAN                          mSerialFallback;
+STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL     *mGop;
+STATIC EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *mActiveConOut;
 
 //
-// Console/serial text output.  Output is plain ASCII/UTF-16 text; no ANSI
-// escape sequences are ever emitted from this driver.
+// Console/serial text output.  Output is plain 8-bit ASCII / UTF-16 text; no
+// ANSI escape sequences are ever emitted from this driver.
 //
 
 /**
+  Locate the GOP protocol and, when available, the GraphicsConsole SimpleTextOut
+  attached to the same handle.
+**/
+STATIC
+VOID
+WinPeEnsureDisplayProtocols (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  EFI_HANDLE  *GopHandles;
+  UINTN       HandleCount;
+  UINTN       Index;
+
+  if ((mGop != NULL) && (mActiveConOut != NULL)) {
+    return;
+  }
+
+  GopHandles  = NULL;
+  HandleCount = 0;
+  Status      = gBS->LocateHandleBuffer (
+                       ByProtocol,
+                       &gEfiGraphicsOutputProtocolGuid,
+                       NULL,
+                       &HandleCount,
+                       &GopHandles
+                       );
+  if (!EFI_ERROR (Status) && (GopHandles != NULL)) {
+    for (Index = 0; Index < HandleCount; Index++) {
+      if (mGop == NULL) {
+        gBS->HandleProtocol (
+               GopHandles[Index],
+               &gEfiGraphicsOutputProtocolGuid,
+               (VOID **)&mGop
+               );
+      }
+
+      if (mActiveConOut == NULL) {
+        gBS->HandleProtocol (
+               GopHandles[Index],
+               &gEfiSimpleTextOutProtocolGuid,
+               (VOID **)&mActiveConOut
+               );
+      }
+
+      if ((mGop != NULL) && (mActiveConOut != NULL)) {
+        break;
+      }
+    }
+
+    FreePool (GopHandles);
+  }
+
+  if (mGop == NULL) {
+    gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
+  }
+
+  if ((mActiveConOut == NULL) && (gST != NULL) && (gST->ConOut != NULL)) {
+    UINTN  Columns;
+    UINTN  Rows;
+
+    Columns = 0;
+    Rows    = 0;
+    if ((gST->ConOut->Mode != NULL) &&
+        !EFI_ERROR (gST->ConOut->QueryMode (gST->ConOut, gST->ConOut->Mode->Mode, &Columns, &Rows)) &&
+        (Rows > 25))
+    {
+      mActiveConOut = gST->ConOut;
+    }
+  }
+}
+
+/**
+  Fill a screen rectangle with a solid colour using GOP VideoFill.
+**/
+STATIC
+VOID
+WinPeGopFillRect (
+  IN UINTN  X,
+  IN UINTN  Y,
+  IN UINTN  Width,
+  IN UINTN  Height,
+  IN UINT8  Red,
+  IN UINT8  Green,
+  IN UINT8  Blue
+  )
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Pixel;
+  UINTN                          ScreenWidth;
+  UINTN                          ScreenHeight;
+
+  WinPeEnsureDisplayProtocols ();
+  if ((mGop == NULL) || (Width == 0) || (Height == 0)) {
+    return;
+  }
+
+  ScreenWidth  = WINPE_FB_DEFAULT_WIDTH;
+  ScreenHeight = WINPE_FB_DEFAULT_HEIGHT;
+  if ((mGop->Mode != NULL) && (mGop->Mode->Info != NULL)) {
+    ScreenWidth  = mGop->Mode->Info->HorizontalResolution;
+    ScreenHeight = mGop->Mode->Info->VerticalResolution;
+  }
+
+  if ((X >= ScreenWidth) || (Y >= ScreenHeight)) {
+    return;
+  }
+
+  if ((X + Width) > ScreenWidth) {
+    Width = ScreenWidth - X;
+  }
+
+  if ((Y + Height) > ScreenHeight) {
+    Height = ScreenHeight - Y;
+  }
+
+  Pixel.Blue     = Blue;
+  Pixel.Green    = Green;
+  Pixel.Red      = Red;
+  Pixel.Reserved = 0;
+
+  mGop->Blt (
+          mGop,
+          &Pixel,
+          EfiBltVideoFill,
+          0,
+          0,
+          X,
+          Y,
+          Width,
+          Height,
+          0
+          );
+}
+
+/**
+  Clear the entire display to solid black via GOP Blt and clear ConOut.
+**/
+STATIC
+VOID
+WinPeClearDisplayBlack (
+  VOID
+  )
+{
+  UINTN  Width;
+  UINTN  Height;
+
+  WinPeEnsureDisplayProtocols ();
+
+  Width  = WINPE_FB_DEFAULT_WIDTH;
+  Height = WINPE_FB_DEFAULT_HEIGHT;
+  if ((mGop != NULL) && (mGop->Mode != NULL) && (mGop->Mode->Info != NULL)) {
+    Width  = mGop->Mode->Info->HorizontalResolution;
+    Height = mGop->Mode->Info->VerticalResolution;
+  }
+
+  WinPeGopFillRect (0, 0, Width, Height, 0, 0, 0);
+
+  if ((gST != NULL) && (gST->ConOut != NULL)) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+  }
+
+  if ((mActiveConOut != NULL) && ((gST == NULL) || (mActiveConOut != gST->ConOut))) {
+    mActiveConOut->ClearScreen (mActiveConOut);
+  }
+}
+
+/**
   Write a NUL terminated UTF-16 string to the console, falling back to the
-  serial port when ConOut is unusable.
+  serial port with strictly 8-bit ASCII bytes when ConOut is unusable.
 
   @param[in] Text  String to write.
 **/
@@ -128,12 +314,59 @@ WinPeWriteText (
   )
 {
   EFI_STATUS  Status;
+  CHAR16      WideChunk[128];
   CHAR8       Ascii[128];
   UINTN       Count;
-  UINTN       Index;
+  CHAR16      PrevChar;
 
-  if (!mSerialFallback && (gST != NULL) && (gST->ConOut != NULL)) {
-    Status = gST->ConOut->OutputString (gST->ConOut, (CHAR16 *)Text);
+  if (Text == NULL) {
+    return;
+  }
+
+  if (!mSerialFallback && (mActiveConOut != NULL)) {
+    CONST CHAR16  *Cursor;
+
+    //
+    // Keep scrolling diagnostic logs above the centered progress bar.
+    //
+    if ((mActiveConOut->Mode != NULL) &&
+        (mActiveConOut->Mode->CursorRow >= (INT32)WINPE_CONSOLE_LOG_MAX_ROW))
+    {
+      WinPeGopFillRect (
+        0,
+        WINPE_CONSOLE_TOP_MARGIN * WINPE_CONSOLE_GLYPH_HEIGHT,
+        WINPE_FB_DEFAULT_WIDTH,
+        (WINPE_CONSOLE_LOG_MAX_ROW - WINPE_CONSOLE_TOP_MARGIN) * WINPE_CONSOLE_GLYPH_HEIGHT,
+        0,
+        0,
+        0
+        );
+      mActiveConOut->SetCursorPosition (mActiveConOut, 0, WINPE_CONSOLE_TOP_MARGIN);
+    }
+
+    Cursor   = Text;
+    PrevChar = L'\0';
+    Status   = EFI_SUCCESS;
+
+    while (*Cursor != L'\0') {
+      Count = 0;
+      while ((*Cursor != L'\0') && (Count < (ARRAY_SIZE (WideChunk) - 2))) {
+        if ((*Cursor == L'\n') && (PrevChar != L'\r')) {
+          WideChunk[Count++] = L'\r';
+        }
+
+        WideChunk[Count++] = *Cursor;
+        PrevChar           = *Cursor;
+        Cursor++;
+      }
+
+      WideChunk[Count] = L'\0';
+      Status = mActiveConOut->OutputString (mActiveConOut, WideChunk);
+      if (EFI_ERROR (Status)) {
+        break;
+      }
+    }
+
     if (!EFI_ERROR (Status)) {
       return;
     }
@@ -142,15 +375,73 @@ WinPeWriteText (
     SerialPortInitialize ();
   }
 
+  PrevChar = L'\0';
   while (*Text != L'\0') {
-    for (Count = 0; (Count < (ARRAY_SIZE (Ascii) - 1)) && (Text[Count] != L'\0'); Count++) {
-      Index       = Count;
-      Ascii[Index] = (Text[Count] <= 0x7F) ? (CHAR8)Text[Count] : '?';
+    Count = 0;
+    while ((*Text != L'\0') && (Count < (ARRAY_SIZE (Ascii) - 2))) {
+      if ((*Text == L'\n') && (PrevChar != L'\r')) {
+        Ascii[Count++] = '\r';
+      }
+
+      Ascii[Count++] = (*Text <= 0x7F) ? (CHAR8)(*Text) : '?';
+      PrevChar       = *Text;
+      Text++;
     }
 
+    Ascii[Count] = '\0';
     SerialPortWrite ((UINT8 *)Ascii, Count);
-    Text += Count;
   }
+}
+
+/**
+  Write a strictly 8-bit ASCII string using WinPeWriteText/SerialPortWrite.
+**/
+STATIC
+VOID
+WinPeWriteAscii (
+  IN CONST CHAR8  *Text
+  )
+{
+  CHAR16  Wide[WINPE_DIAG_BUFFER_CHARS];
+  UINTN   Index;
+
+  if (Text == NULL) {
+    return;
+  }
+
+  if (mSerialFallback || (mActiveConOut == NULL)) {
+    CHAR8  Ascii[128];
+    UINTN  Count;
+    CHAR8  PrevChar;
+
+    PrevChar = '\0';
+    while (*Text != '\0') {
+      Count = 0;
+      while ((*Text != '\0') && (Count < (ARRAY_SIZE (Ascii) - 2))) {
+        if ((*Text == '\n') && (PrevChar != '\r')) {
+          Ascii[Count++] = '\r';
+        }
+
+        Ascii[Count++] = (((UINT8)*Text) <= 0x7F) ? *Text : '?';
+        PrevChar       = *Text;
+        Text++;
+      }
+
+      Ascii[Count] = '\0';
+      SerialPortWrite ((UINT8 *)Ascii, Count);
+    }
+
+    return;
+  }
+
+  Index = 0;
+  while ((Text[Index] != '\0') && (Index < (ARRAY_SIZE (Wide) - 1))) {
+    Wide[Index] = (((UINT8)Text[Index]) <= 0x7F) ? (CHAR16)(UINT8)Text[Index] : L'?';
+    Index++;
+  }
+
+  Wide[Index] = L'\0';
+  WinPeWriteText (Wide);
 }
 
 /**
@@ -200,6 +491,31 @@ WinPeHalt (
 }
 
 /**
+  Keep the first lines clear of the panel cutout.
+**/
+STATIC
+VOID
+WinPeWriteTopMargin (
+  VOID
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
+    if (!mSerialFallback && (mActiveConOut != NULL)) {
+      if (!EFI_ERROR (mActiveConOut->OutputString (mActiveConOut, L"\r\n"))) {
+        continue;
+      }
+
+      mSerialFallback = TRUE;
+      SerialPortInitialize ();
+    }
+
+    SerialPortWrite ((UINT8 *)"\r\n", 2);
+  }
+}
+
+/**
   Select the console, clear it and switch to plain white-on-black text.
 **/
 STATIC
@@ -209,56 +525,195 @@ WinPePrepareConsole (
   )
 {
   EFI_STATUS  Status;
-  UINTN       Index;
 
   mSerialFallback = TRUE;
+  WinPeClearDisplayBlack ();
 
-  if ((gST == NULL) || (gST->ConOut == NULL)) {
+  if (mActiveConOut == NULL) {
     SerialPortInitialize ();
-    for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
-      SerialPortWrite ((UINT8 *)"\r\n", 2);
-    }
-
+    WinPeWriteTopMargin ();
     return;
   }
 
-  Status = gST->ConOut->SetMode (gST->ConOut, 0);
+  Status = mActiveConOut->SetMode (mActiveConOut, 0);
   if (!EFI_ERROR (Status)) {
-    Status = gST->ConOut->SetAttribute (
-                            gST->ConOut,
-                            EFI_TEXT_ATTR (EFI_WHITE, EFI_BACKGROUND_BLACK)
-                            );
+    Status = mActiveConOut->SetAttribute (
+                              mActiveConOut,
+                              EFI_TEXT_ATTR (EFI_WHITE, EFI_BACKGROUND_BLACK)
+                              );
   }
 
   if (!EFI_ERROR (Status)) {
-    Status = gST->ConOut->ClearScreen (gST->ConOut);
+    Status = mActiveConOut->ClearScreen (mActiveConOut);
   }
 
   if (EFI_ERROR (Status)) {
     SerialPortInitialize ();
-    for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
-      SerialPortWrite ((UINT8 *)"\r\n", 2);
-    }
-
+    WinPeWriteTopMargin ();
     return;
   }
 
-  //
-  // Keep the first lines clear of the panel cutout.
-  //
-  for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
-    Status = gST->ConOut->OutputString (gST->ConOut, L"\r\n");
-    if (EFI_ERROR (Status)) {
-      SerialPortInitialize ();
-      for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
-        SerialPortWrite ((UINT8 *)"\r\n", 2);
-      }
+  mSerialFallback = FALSE;
+  WinPeWriteTopMargin ();
+}
 
-      return;
-    }
+/**
+  Draw a Windows-style progress bar centered on screen with an 8-bit ASCII
+  status line directly underneath.
+**/
+STATIC
+VOID
+WinPeDrawProgressInternal (
+  IN UINTN        Percent,
+  IN CONST CHAR8  *StepText,
+  IN BOOLEAN      IsError
+  )
+{
+  CHAR8       StatusLine[WINPE_DIAG_BUFFER_CHARS];
+  CHAR16      WideLine[WINPE_DIAG_BUFFER_CHARS];
+  UINTN       ScreenWidth;
+  UINTN       ScreenHeight;
+  UINTN       BarX;
+  UINTN       BarY;
+  UINTN       BarW;
+  UINTN       BarH;
+  UINTN       InnerX;
+  UINTN       InnerY;
+  UINTN       InnerW;
+  UINTN       InnerH;
+  UINTN       FillW;
+  UINTN       Index;
+  UINTN       LineLen;
+  UINTN       StatusRow;
+  UINTN       StatusCol;
+  INT32       SavedCol;
+  INT32       SavedRow;
+  UINT8       FillRed;
+  UINT8       FillGreen;
+  UINT8       FillBlue;
+
+  if (Percent > 100) {
+    Percent = 100;
   }
 
-  mSerialFallback = FALSE;
+  if (StepText == NULL) {
+    StepText = "";
+  }
+
+  WinPeEnsureDisplayProtocols ();
+
+  ScreenWidth  = WINPE_FB_DEFAULT_WIDTH;
+  ScreenHeight = WINPE_FB_DEFAULT_HEIGHT;
+  if ((mGop != NULL) && (mGop->Mode != NULL) && (mGop->Mode->Info != NULL)) {
+    ScreenWidth  = mGop->Mode->Info->HorizontalResolution;
+    ScreenHeight = mGop->Mode->Info->VerticalResolution;
+  }
+
+  BarW = WINPE_PROGRESS_BAR_WIDTH;
+  if ((ScreenWidth > 40) && (BarW > (ScreenWidth - 40))) {
+    BarW = ScreenWidth - 40;
+  }
+
+  BarH = WINPE_PROGRESS_BAR_HEIGHT;
+  BarX = (ScreenWidth > BarW) ? ((ScreenWidth - BarW) / 2) : 0;
+  BarY = (ScreenHeight > (WINPE_PROGRESS_BAR_Y + 120)) ? WINPE_PROGRESS_BAR_Y : (ScreenHeight / 2);
+
+  //
+  // White frame (2 px) + black interior + Windows Blue (0x000078D4) or Error
+  // Red (0x00D13438) fill.
+  //
+  WinPeGopFillRect (BarX, BarY, BarW, WINPE_PROGRESS_BORDER_PX, 0xFF, 0xFF, 0xFF);
+  WinPeGopFillRect (BarX, BarY + BarH - WINPE_PROGRESS_BORDER_PX, BarW, WINPE_PROGRESS_BORDER_PX, 0xFF, 0xFF, 0xFF);
+  WinPeGopFillRect (BarX, BarY, WINPE_PROGRESS_BORDER_PX, BarH, 0xFF, 0xFF, 0xFF);
+  WinPeGopFillRect (BarX + BarW - WINPE_PROGRESS_BORDER_PX, BarY, WINPE_PROGRESS_BORDER_PX, BarH, 0xFF, 0xFF, 0xFF);
+
+  WinPeGopFillRect (
+    BarX + WINPE_PROGRESS_BORDER_PX,
+    BarY + WINPE_PROGRESS_BORDER_PX,
+    BarW - (2 * WINPE_PROGRESS_BORDER_PX),
+    BarH - (2 * WINPE_PROGRESS_BORDER_PX),
+    0x00,
+    0x00,
+    0x00
+    );
+
+  InnerX = BarX + (2 * WINPE_PROGRESS_BORDER_PX);
+  InnerY = BarY + (2 * WINPE_PROGRESS_BORDER_PX);
+  InnerW = BarW - (4 * WINPE_PROGRESS_BORDER_PX);
+  InnerH = BarH - (4 * WINPE_PROGRESS_BORDER_PX);
+  FillW  = (InnerW * Percent) / 100;
+
+  if (IsError) {
+    FillRed   = 0xD1;
+    FillGreen = 0x34;
+    FillBlue  = 0x38;
+  } else {
+    FillRed   = 0x00;
+    FillGreen = 0x78;
+    FillBlue  = 0xD4;
+  }
+
+  if (FillW > 0) {
+    WinPeGopFillRect (InnerX, InnerY, FillW, InnerH, FillRed, FillGreen, FillBlue);
+  }
+
+  LineLen = AsciiSPrint (StatusLine, sizeof (StatusLine), "[%3u%%] %a", (UINT32)Percent, StepText);
+
+  WinPeGopFillRect (0, WINPE_PROGRESS_STATUS_Y, ScreenWidth, WINPE_PROGRESS_STATUS_H, 0x00, 0x00, 0x00);
+
+  if (!mSerialFallback && (mActiveConOut != NULL) && (mActiveConOut->Mode != NULL)) {
+    UINTN  Cols;
+    UINTN  Rows;
+
+    SavedCol  = mActiveConOut->Mode->CursorColumn;
+    SavedRow  = mActiveConOut->Mode->CursorRow;
+    StatusRow = WINPE_PROGRESS_STATUS_ROW;
+    Cols      = ScreenWidth / WINPE_CONSOLE_GLYPH_WIDTH;
+    Rows      = ScreenHeight / WINPE_CONSOLE_GLYPH_HEIGHT;
+
+    if (!EFI_ERROR (mActiveConOut->QueryMode (mActiveConOut, mActiveConOut->Mode->Mode, &Cols, &Rows)) &&
+        (StatusRow >= Rows))
+    {
+      StatusRow = (Rows > 2) ? (Rows - 2) : 0;
+    }
+
+    StatusCol = (Cols > LineLen) ? ((Cols - LineLen) / 2) : 0;
+
+    for (Index = 0; (Index < LineLen) && (Index < (ARRAY_SIZE (WideLine) - 1)); Index++) {
+      WideLine[Index] = (((UINT8)StatusLine[Index]) <= 0x7F) ? (CHAR16)(UINT8)StatusLine[Index] : L'?';
+    }
+
+    WideLine[Index] = L'\0';
+
+    mActiveConOut->SetAttribute (
+                     mActiveConOut,
+                     EFI_TEXT_ATTR (IsError ? EFI_LIGHTRED : EFI_WHITE, EFI_BACKGROUND_BLACK)
+                     );
+    mActiveConOut->SetCursorPosition (mActiveConOut, StatusCol, StatusRow);
+    mActiveConOut->OutputString (mActiveConOut, WideLine);
+    mActiveConOut->SetAttribute (
+                     mActiveConOut,
+                     EFI_TEXT_ATTR (EFI_WHITE, EFI_BACKGROUND_BLACK)
+                     );
+    mActiveConOut->SetCursorPosition (mActiveConOut, (UINTN)SavedCol, (UINTN)SavedRow);
+    return;
+  }
+
+  AsciiSPrint (StatusLine, sizeof (StatusLine), "[%3u%%] %a\r\n", (UINT32)Percent, StepText);
+  WinPeWriteAscii (StatusLine);
+}
+
+/**
+  Update the Windows-style progress bar and ASCII step label.
+**/
+STATIC
+VOID
+WinPeDrawProgress (
+  IN UINTN        Percent,
+  IN CONST CHAR8  *StepText
+  )
+{
+  WinPeDrawProgressInternal (Percent, StepText, FALSE);
 }
 
 /**
@@ -1068,6 +1523,86 @@ WinPeFindBootVolume (
 }
 
 /**
+  Verify LoadedImage->DeviceHandle, show 100% progress for 3s, clear the screen
+  and start the loaded boot image.  On error, draw a red progress bar with %r
+  for 15s.
+**/
+STATIC
+EFI_STATUS
+WinPeLaunchLoadedImage (
+  IN EFI_HANDLE   LoadedImage,
+  IN EFI_HANDLE   ExpectedDeviceHandle,
+  IN CONST CHAR8  *LoadTag,
+  IN CONST CHAR8  *StartTag
+  )
+{
+  EFI_STATUS                 Status;
+  EFI_LOADED_IMAGE_PROTOCOL  *LoadedImageInfo;
+  CHAR8                      StatusMsg[WINPE_DIAG_BUFFER_CHARS];
+  CHAR16                     *ExitData;
+  UINTN                      ExitDataSize;
+
+  LoadedImageInfo = NULL;
+  Status = gBS->HandleProtocol (
+                  LoadedImage,
+                  &gEfiLoadedImageProtocolGuid,
+                  (VOID **)&LoadedImageInfo
+                  );
+  if (EFI_ERROR (Status) || (LoadedImageInfo == NULL)) {
+    WinPePrint (L"[%a] LoadedImageProtocol lookup failed: %r\n", LoadTag, Status);
+    return EFI_ERROR (Status) ? Status : EFI_INVALID_PARAMETER;
+  }
+
+  if ((LoadedImageInfo->DeviceHandle == NULL) && (ExpectedDeviceHandle != NULL)) {
+    LoadedImageInfo->DeviceHandle = ExpectedDeviceHandle;
+  }
+
+  WinPePrint (
+    L"[%a] LoadedImage->DeviceHandle = %p\n",
+    LoadTag,
+    LoadedImageInfo->DeviceHandle
+    );
+  if (LoadedImageInfo->DeviceHandle == NULL) {
+    WinPePrint (L"[%a] WARNING: LoadedImage->DeviceHandle is NULL\n", LoadTag);
+  }
+
+  WinPeDrawProgress (100, "[6] Starting Windows Boot Manager (StartImage)...");
+  gBS->Stall (3000000);
+
+  WinPeClearDisplayBlack ();
+
+  __asm volatile ("mrs x0, sctlr_el1\n bic x0, x0, #2\n msr sctlr_el1, x0\n isb" ::: "x0", "memory");
+
+  ExitData     = NULL;
+  ExitDataSize = 0;
+  Status       = gBS->StartImage (LoadedImage, &ExitDataSize, &ExitData);
+  if (ExitData != NULL) {
+    FreePool (ExitData);
+  }
+
+  WinPePrepareConsole ();
+  AsciiSPrint (
+    StatusMsg,
+    sizeof (StatusMsg),
+    "[%a] StartImage returned: %r",
+    StartTag,
+    Status
+    );
+  WinPeWriteAscii (StatusMsg);
+  WinPeWriteAscii ("\r\n");
+
+  if (EFI_ERROR (Status)) {
+    WinPeDrawProgressInternal (100, StatusMsg, TRUE);
+  } else {
+    WinPeDrawProgress (100, StatusMsg);
+  }
+
+  gBS->Stall (15000000);
+
+  return Status;
+}
+
+/**
   Attempt A: register the RAM disk, let the FAT driver mount it and load the
   boot application through its device path.
 **/
@@ -1083,15 +1618,13 @@ WinPeBootViaFileSystem (
   EFI_DEVICE_PATH_PROTOCOL  *FilePath;
   EFI_HANDLE                VolumeHandle;
   EFI_HANDLE                LoadedImage;
-  CHAR16                    *ExitData;
-  UINTN                     ExitDataSize;
 
-  RamDisk     = NULL;
-  RamDiskPath = NULL;
+  RamDisk      = NULL;
+  RamDiskPath  = NULL;
   VolumeHandle = NULL;
   LoadedImage  = NULL;
-  ExitData     = NULL;
-  ExitDataSize = 0;
+
+  WinPeDrawProgress (80, "[4] Mounting FAT32 RAM disk & checking DeviceHandle...");
 
   Status = gBS->LocateProtocol (&gEfiRamDiskProtocolGuid, NULL, (VOID **)&RamDisk);
   WinPePrint (L"[A1] LocateProtocol(EFI_RAM_DISK_PROTOCOL): %r\n", Status);
@@ -1136,6 +1669,8 @@ WinPeBootViaFileSystem (
     return EFI_OUT_OF_RESOURCES;
   }
 
+  WinPeDrawProgress (90, "[5] Loading \\EFI\\Boot\\bootaa64.efi (LoadImage)...");
+
   Status = gBS->LoadImage (
                   FALSE,
                   ParentImageHandle,
@@ -1150,37 +1685,7 @@ WinPeBootViaFileSystem (
     return Status;
   }
 
-  gBS->Stall (4000000);
-
-  {
-    EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop;
-    EFI_STATUS                   GopStatus;
-    EFI_GRAPHICS_OUTPUT_BLT_PIXEL Fill;
-    GopStatus = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
-    if (!EFI_ERROR (GopStatus) && (Gop != NULL)) {
-      Fill.Red = 0; Fill.Green = 0; Fill.Blue = 0; Fill.Reserved = 0;
-      Gop->Blt (Gop, &Fill, EfiBltVideoFill, 0, 0, 0, 0,
-                Gop->Mode->Info->HorizontalResolution,
-                Gop->Mode->Info->VerticalResolution, 0);
-    }
-  }
-  if ((gST != NULL) && (gST->ConOut != NULL)) {
-    gST->ConOut->ClearScreen (gST->ConOut);
-  }
-
-  __asm volatile ("mrs x0, sctlr_el1\n bic x0, x0, #2\n msr sctlr_el1, x0\n isb" ::: "x0", "memory");
-
-  ExitData     = NULL;
-  ExitDataSize = 0;
-  Status       = gBS->StartImage (LoadedImage, &ExitDataSize, &ExitData);
-  if (ExitData != NULL) {
-    FreePool (ExitData);
-  }
-  WinPePrint (L"[A5] StartImage returned: %r\n", Status);
-  // Pause 15 seconds
-  gBS->Stall(15000000);
-
-  return Status;
+  return WinPeLaunchLoadedImage (LoadedImage, VolumeHandle, "A4", "A5");
 }
 
 //
@@ -2100,8 +2605,7 @@ WinPeBootViaFat32Parser (
   UINT8                  *PeBuffer;
   UINTN                  PePages;
   EFI_HANDLE             LoadedImage;
-  CHAR16                 *ExitData;
-  UINTN                  ExitDataSize;
+  EFI_HANDLE             VolumeHandle;
 
   EfiCluster   = 0;
   BootCluster  = 0;
@@ -2110,8 +2614,9 @@ WinPeBootViaFat32Parser (
   PeBuffer     = NULL;
   PePages      = 0;
   LoadedImage  = NULL;
-  ExitData     = NULL;
-  ExitDataSize = 0;
+  VolumeHandle = NULL;
+
+  WinPeDrawProgress (80, "[4] Mounting FAT32 RAM disk & checking DeviceHandle...");
 
   Status = WinPeFat32Init (&Volume);
   WinPePrint (L"[B1] in-memory FAT32 parser: %r\n", Status);
@@ -2197,6 +2702,8 @@ WinPeBootViaFat32Parser (
     return EFI_LOAD_ERROR;
   }
 
+  WinPeDrawProgress (90, "[5] Loading \\EFI\\Boot\\bootaa64.efi (LoadImage)...");
+
   Status = gBS->LoadImage (
                   FALSE,
                   ParentImageHandle,
@@ -2211,37 +2718,9 @@ WinPeBootViaFat32Parser (
     return Status;
   }
 
-  gBS->Stall (4000000);
-
-  {
-    EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop;
-    EFI_STATUS                   GopStatus;
-    EFI_GRAPHICS_OUTPUT_BLT_PIXEL Fill;
-    GopStatus = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
-    if (!EFI_ERROR (GopStatus) && (Gop != NULL)) {
-      Fill.Red = 0; Fill.Green = 0; Fill.Blue = 0; Fill.Reserved = 0;
-      Gop->Blt (Gop, &Fill, EfiBltVideoFill, 0, 0, 0, 0,
-                Gop->Mode->Info->HorizontalResolution,
-                Gop->Mode->Info->VerticalResolution, 0);
-    }
-  }
-  if ((gST != NULL) && (gST->ConOut != NULL)) {
-    gST->ConOut->ClearScreen (gST->ConOut);
-  }
-
-  __asm volatile ("mrs x0, sctlr_el1\n bic x0, x0, #2\n msr sctlr_el1, x0\n isb" ::: "x0", "memory");
-
-  ExitData     = NULL;
-  ExitDataSize = 0;
-  Status       = gBS->StartImage (LoadedImage, &ExitDataSize, &ExitData);
-  if (ExitData != NULL) {
-    FreePool (ExitData);
-  }
-  WinPePrint (L"[A5] StartImage returned: %r\n", Status);
-  // Pause 15 seconds
-  gBS->Stall(15000000);
-
-  return Status;
+  VolumeHandle = NULL;
+  (VOID)WinPeFindBootVolume (NULL, &VolumeHandle);
+  return WinPeLaunchLoadedImage (LoadedImage, VolumeHandle, "B6", "B7");
 }
 
 /**
@@ -2278,7 +2757,9 @@ WinPeRamDiskEntryPoint (
   DiskIo        = NULL;
   CacheStartLba = 0;
 
+  EfiBootManagerConnectAll ();
   WinPePrepareConsole ();
+  WinPeDrawProgress (15, "[1] Watchdog disabled & GOP ready");
 
   WinPePrint (L"==============================================\n");
   WinPePrint (L" WinPE bootstrap - Redmi 9A (dandelion) MT6765\n");
@@ -2290,11 +2771,11 @@ WinPeRamDiskEntryPoint (
     );
   WinPePrint (L"==============================================\n");
 
-  EfiBootManagerConnectAll ();
   WinPeReportGicRedistributor ();
   WinPeReportRng ();
   WinPeReportBlockIo ();
 
+  WinPeDrawProgress (35, "[2] Locating eMMC cache partition...");
   Status = WinPeFindCachePartitionWithRetry (&DiskIo, &CacheStartLba);
   WinPePrint (
     L"[2] GPT partition 'cache' (>= 320 MiB): %r, start LBA %Lu\n",
@@ -2302,13 +2783,16 @@ WinPeRamDiskEntryPoint (
     (UINT64)CacheStartLba
     );
   if (EFI_ERROR (Status)) {
+    WinPeDrawProgressInternal (35, "[2] ERROR: 'cache' partition not found", TRUE);
     WinPeHalt (L"partition 'cache' was not found on the eMMC");
     return Status;
   }
 
+  WinPeDrawProgress (65, "[3] Reading 320 MiB WinPE image to RAM...");
   Status = WinPeReadCacheImage (DiskIo, CacheStartLba);
   WinPePrint (L"[3] read winpe.img from 'cache': %r\n", Status);
   if (EFI_ERROR (Status)) {
+    WinPeDrawProgressInternal (65, "[3] ERROR: reading 320 MiB WinPE image failed", TRUE);
     WinPeHalt (L"reading 320 MiB from the 'cache' partition failed");
     return Status;
   }
