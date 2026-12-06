@@ -18,6 +18,7 @@
 **/
 
 #include <Library/BootLogoLib.h>
+#include <Library/BaseLib.h>
 #include <Library/CapsuleLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/HobLib.h>
@@ -344,9 +345,10 @@ AddInput (
 STATIC
 INTN
 PlatformRegisterBootOption (
-  EFI_DEVICE_PATH_PROTOCOL *DevicePath,
-  CHAR16                   *Description,
-  UINT32                   Attributes
+  EFI_DEVICE_PATH_PROTOCOL  *DevicePath,
+  CHAR16                    *Description,
+  UINT32                    Attributes,
+  UINTN                     Position
   )
 {
   EFI_STATUS                        Status;
@@ -376,7 +378,7 @@ PlatformRegisterBootOption (
                   );
 
   if (OptionIndex == -1) {
-    Status = EfiBootManagerAddLoadOptionVariable (&NewOption, MAX_UINTN);
+    Status = EfiBootManagerAddLoadOptionVariable (&NewOption, Position);
     ASSERT_EFI_ERROR (Status);
     OptionIndex = BootOptionCount;
   }
@@ -390,9 +392,10 @@ PlatformRegisterBootOption (
 STATIC
 INTN
 PlatformRegisterFvBootOption (
-  CONST EFI_GUID                   *FileGuid,
-  CHAR16                           *Description,
-  UINT32                           Attributes
+  CONST EFI_GUID            *FileGuid,
+  CHAR16                    *Description,
+  UINT32                    Attributes,
+  UINTN                     Position
   )
 {
   EFI_STATUS                        Status;
@@ -419,7 +422,8 @@ PlatformRegisterFvBootOption (
 
   OptionIndex = PlatformRegisterBootOption (DevicePath,
                                             Description,
-                                            Attributes);
+                                            Attributes,
+                                            Position);
   FreePool (DevicePath);
 
   return OptionIndex;
@@ -428,17 +432,49 @@ PlatformRegisterFvBootOption (
 
 STATIC
 VOID
+PlatformRemoveFastbootBootOption (
+  VOID
+  )
+{
+  EFI_STATUS                    Status;
+  EFI_BOOT_MANAGER_LOAD_OPTION  *BootOptions;
+  UINTN                         BootOptionCount;
+  UINTN                         Index;
+
+  BootOptions = EfiBootManagerGetLoadOptions (
+                  &BootOptionCount,
+                  LoadOptionTypeBoot
+                  );
+  for (Index = 0; Index < BootOptionCount; Index++) {
+    if ((BootOptions[Index].Description != NULL) &&
+        (StrCmp (BootOptions[Index].Description, L"Android Fastboot") == 0)) {
+      Status = EfiBootManagerDeleteLoadOptionVariable (
+                 BootOptions[Index].OptionNumber,
+                 LoadOptionTypeBoot
+                 );
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "Removing stale Android Fastboot option failed: %r\n", Status));
+      }
+    }
+  }
+
+  EfiBootManagerFreeLoadOptions (BootOptions, BootOptionCount);
+}
+
+STATIC
+VOID
 PlatformRegisterOptionsAndKeys (
   VOID
   )
 {
-  INTN ShellOption;
+  PlatformRemoveFastbootBootOption ();
 
-  ShellOption = PlatformRegisterFvBootOption(
-      &gUefiShellFileGuid, 
-      L"UEFI Shell",
-      LOAD_OPTION_ACTIVE
-  );
+  PlatformRegisterFvBootOption (
+    &gUefiShellFileGuid,
+    L"UEFI Shell",
+    LOAD_OPTION_ACTIVE,
+    MAX_UINTN
+    );
 }
 
 STATIC
@@ -613,6 +649,9 @@ PlatformBootManagerWaitCallback (
   EFI_STATUS                          Status;
 
   Timeout = PcdGet16 (PcdPlatformBootTimeOut);
+  if (Timeout == 0) {
+    return;
+  }
 
   Black.Raw = 0x00000000;
   White.Raw = 0x00FFFFFF;

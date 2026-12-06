@@ -67,6 +67,26 @@
 #else
   #pragma pack (1)
 
+  //
+  // MT6765 (Helio G25 / MT6762G) GICv3 layout, taken from the stock Redmi 9A
+  // device tree (blobs/dtb, node /interrupt-controller@0c000000):
+  //
+  //   GICD : 0x0C000000, aperture 0x00040000
+  //   GICR : 0x0C100000, aperture 0x00200000 (16 frames, we only use 8)
+  //
+  // The platform configures PcdGicRedistributorsBase = 0x0C100000 (the value
+  // from the stock device tree) and a 1 MiB discovery range
+  // (0x100000 = 8 frames x 0x20000).  The GICC structures below hand every
+  // core its OWN redistributor frame (base + index * 0x20000) so Windows
+  // never sees eight CPUs pointing at the same redistributor.
+  //
+  // The previous 0x0C080000 base was not a real redistributor frame: Windows
+  // read GICC.GicRBase pointing outside the GICR aperture and crashed while
+  // initialising the GIC.  Keep this in sync with MT6765Pkg.dsc and
+  // WinPeRamDiskDxe.
+  //
+  #define MT6765_GICR_STRIDE  0x00020000
+
   typedef struct {
     EFI_ACPI_5_0_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER   Header;
     EFI_ACPI_5_1_GIC_STRUCTURE                            GicInterfaces[FixedPcdGet32 (PcdCoreCount)];
@@ -84,7 +104,13 @@
       ARM_ACPI_HEADER (
         EFI_ACPI_5_0_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE,
         MULTIPLE_APIC_DESCRIPTION_TABLE,
-        EFI_ACPI_5_0_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION
+        //
+        // ACPI 6.1 revision 4: the table carries a GIC Redistributor structure
+        // (type 0x0E), which does not exist in revision 3 (ACPI 5.0/5.1).  An
+        // OS that trusts the revision would ignore the GICR entry and fall back
+        // to per-CPU GICC programming, which GICv3 hardware rejects.
+        //
+        EFI_ACPI_6_1_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION
       ),
       //
       // MADT specific fields
@@ -95,21 +121,23 @@
     {
       // Format: EFI_ACPI_5_1_GICC_STRUCTURE_INIT(GicId, AcpiCpuUid, MpIdr, Flags, PmuIrq, GicBase, GicVBase, GicHBase,
       //                                          GsivId, GicRBase)
-      // Note: The GIC Structure of the primary CPU must be the first entry (see note in 5.2.12.14 GICC Structure of
-      //       ACPI v5.1).
-      //       On Juno we can change the primary CPU changing the SCC register. It is not currently supported in the
-      //       Trusted Firmware. When supported, we will need to code to dynamically change the ordering.
-      //       For now we leave CPU2 (A53-0) at the first position.
-      //       The cores from a same cluster are kept together. It is not an ACPI requirement but in case the OSPM uses
-      //       the ACPI ARM Parking protocol, it might want to wake up the cores in the order of this table.
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(0, 0, GET_MPID(0, 0), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(1, 1, GET_MPID(0, 1), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(2, 2, GET_MPID(0, 2), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(3, 3, GET_MPID(0, 3), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(4, 4, GET_MPID(1, 0), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(5, 5, GET_MPID(1, 1), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(6, 6, GET_MPID(1, 2), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(7, 7, GET_MPID(1, 3), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
+      //
+      // MPIDRs follow the stock device tree of the Redmi 9A: cpu@000..003 are
+      // cluster 0 (MPIDR 0x80000000 + Aff0) and cpu@100..103 are cluster 1
+      // (MPIDR 0x80000000 + 0x100 + Aff0).  Every core reports the Cortex-A53
+      // PMU PPI (INTID 23 = 16 + 7) and the GICv3 maintenance PPI (INTID 25 =
+      // 16 + 9).  Both are banked per CPU, so sharing the numbers is correct.
+      //
+      // The GICC entries must stay ordered so that AcpiCpuUid matches the _UID
+      // of the DSDT CPU0..CPU7 objects.
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(0, 0, GET_MPID(0, 0), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase) + (0 * MT6765_GICR_STRIDE)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(1, 1, GET_MPID(0, 1), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase) + (1 * MT6765_GICR_STRIDE)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(2, 2, GET_MPID(0, 2), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase) + (2 * MT6765_GICR_STRIDE)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(3, 3, GET_MPID(0, 3), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase) + (3 * MT6765_GICR_STRIDE)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(4, 4, GET_MPID(1, 0), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase) + (4 * MT6765_GICR_STRIDE)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(5, 5, GET_MPID(1, 1), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase) + (5 * MT6765_GICR_STRIDE)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(6, 6, GET_MPID(1, 2), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase) + (6 * MT6765_GICR_STRIDE)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(7, 7, GET_MPID(1, 3), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase) + (7 * MT6765_GICR_STRIDE)),
     },
     // Format: EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT(GicDistHwId, GicDistBase, GicDistVector, GicVersion)
     EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT(0, FixedPcdGet64 (PcdGicDistributorBase), 0, 3),
@@ -117,7 +145,7 @@
 #if 0
     EFI_ACPI_6_0_GIC_MSI_FRAME_INIT(0, ARM_JUNO_GIV2M_MSI_BASE, 0, ARM_JUNO_GIV2M_MSI_SPI_COUNT, ARM_JUNO_GIV2M_MSI_SPI_BASE)
 #endif
-    /* GIC Redistributor */
+    /* GIC Redistributor: 8 Cortex-A53 frames of 0x20000 bytes = 0x100000. */
     {
       EFI_ACPI_6_1_GICR,                         // UINT8 Type
       sizeof(EFI_ACPI_6_1_GICR_STRUCTURE),       // UINT8 Length

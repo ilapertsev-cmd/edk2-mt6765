@@ -1,5 +1,7 @@
 ## @file
-#  Registers the fixed 320 MB WinPE RAM disk address with RamDiskDxe.
+#  Boots \EFI\Boot\bootaa64.efi from the WinPE image stored in the eMMC
+#  'cache' partition, first through the RAM disk protocol and, when that fails,
+#  through a built-in FAT32 parser that loads the PE image from memory.
 ##
 
 [Defines]
@@ -15,18 +17,31 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MT6765Pkg/MT6765Pkg.dec
 
 [LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DevicePathLib
+  IoLib
   MemoryAllocationLib
+  PrintLib
+  SerialPortLib
+  UefiBootManagerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
-  DebugLib
 
 [Guids]
   gEfiVirtualDiskGuid
 
 [Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEfiLoadedImageProtocolGuid
   gEfiRamDiskProtocolGuid
+  gEfiRngProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
 
 [Depex]
   gEfiRamDiskProtocolGuid

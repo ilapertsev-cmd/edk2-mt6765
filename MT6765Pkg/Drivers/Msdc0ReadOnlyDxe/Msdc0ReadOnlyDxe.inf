@@ -1,0 +1,37 @@
+## @file
+#  Read-only polling host for Redmi 9A MSDC0.
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = Msdc0ReadOnlyDxe
+  FILE_GUID                      = 6DB4E6F3-7D65-4F07-8F74-A5680EE4A2D8
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Msdc0ReadOnlyEntryPoint
+
+[Sources]
+  Msdc0ReadOnlyDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  MT6765Pkg/MT6765Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  IoLib
+  MemoryAllocationLib
+  SerialPortLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEmbeddedMmcHostProtocolGuid
+
+[Depex]
+  TRUE
