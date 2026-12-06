@@ -205,7 +205,7 @@ SimpleFbDxeInitialize(
     return EFI_DEVICE_ERROR;
   }
 
-  if (MipiFrameBufferAddr != 0x7EC50000 ||
+  if (MipiFrameBufferAddr != 0x5e605000 ||
       MipiFrameBufferWidth != 720 ||
       MipiFrameBufferHeight != 1600 ||
       LineLength != (FB_PIXELS_PER_SCANLINE * FB_BYTES_PER_PIXEL)) {

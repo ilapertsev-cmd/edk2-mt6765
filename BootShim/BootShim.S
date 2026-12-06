@@ -23,8 +23,8 @@ _StackSize:
 
 _Start:
     /* Draw an 8-pixel green marker across the visible top of the panel. */
-    movz    x0, #0x0000
-    movk    x0, #0x7ec5, lsl #16
+    movz    x0, #0x5000
+    movk    x0, #0x5e60, lsl #16
     movz    w3, #0xff00
     mov     x2, #8
 _MarkerRow:
@@ -38,8 +38,8 @@ _MarkerPixel:
     b.ne    _MarkerRow
 
     /* Make the marker visible before the firmware changes cache settings. */
-    movz    x5, #0x0000
-    movk    x5, #0x7ec5, lsl #16
+    movz    x5, #0x5000
+    movk    x5, #0x5e60, lsl #16
     mov     x6, #23552
     add     x6, x5, x6
     bic     x5, x5, #63

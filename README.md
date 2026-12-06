@@ -1,6 +1,6 @@
 # Status
 
-The dandelion build uses the 720x1600 LK framebuffer at `0x7EC50000`. Its
+The dandelion build uses the 720x1600 LK framebuffer at `0x5e605000`. Its
 visible width is 720 pixels and its scanline pitch is 736 pixels (2944 bytes).
 BootShim marks its entry with an 8-pixel green stripe; the framebuffer serial
 library then clears the screen and flushes text diagnostics in white. SimpleFb

@@ -34,8 +34,8 @@
   gArmTokenSpaceGuid.PcdCpuVectorBaseAddress|0x40C40000
 
   # 720x1600 visible panel. LK's framebuffer has 736 pixels per scanline
-  # (2944 bytes at 32 bpp) at 0x7EC50000; keep visible width separate from pitch.
-  gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferAddress|0x7EC50000
+  # (2944 bytes at 32 bpp) at 0x5e605000; keep visible width separate from pitch.
+  gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferAddress|0x5e605000
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferWidth|720
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferHeight|1600
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferVisibleWidth|720
