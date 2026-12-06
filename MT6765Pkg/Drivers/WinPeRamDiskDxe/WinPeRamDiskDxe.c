@@ -26,7 +26,7 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
-#include <Uefi.h>
+#include <Protocol/GraphicsOutput.h>
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
