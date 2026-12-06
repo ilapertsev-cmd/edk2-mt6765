@@ -1150,10 +1150,29 @@ WinPeBootViaFileSystem (
     return Status;
   }
 
+  gBS->Stall (4000000);
+
+  {
+    EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop;
+    EFI_STATUS                   GopStatus;
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL Fill;
+    GopStatus = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
+    if (!EFI_ERROR (GopStatus) && (Gop != NULL)) {
+      Fill.Red = 0; Fill.Green = 0; Fill.Blue = 0; Fill.Reserved = 0;
+      Gop->Blt (Gop, &Fill, EfiBltVideoFill, 0, 0, 0, 0,
+                Gop->Mode->Info->HorizontalResolution,
+                Gop->Mode->Info->VerticalResolution, 0);
+    }
+  }
+  if ((gST != NULL) && (gST->ConOut != NULL)) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+  }
+
+  __asm volatile ("mrs x0, sctlr_el1\n bic x0, x0, #2\n msr sctlr_el1, x0\n isb" ::: "x0", "memory");
+
   ExitData     = NULL;
   ExitDataSize = 0;
   Status       = gBS->StartImage (LoadedImage, &ExitDataSize, &ExitData);
-  WinPePrint (L"[A5] StartImage: %r\n", Status);
   if (ExitData != NULL) {
     FreePool (ExitData);
   }
@@ -2189,10 +2208,29 @@ WinPeBootViaFat32Parser (
     return Status;
   }
 
+  gBS->Stall (4000000);
+
+  {
+    EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop;
+    EFI_STATUS                   GopStatus;
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL Fill;
+    GopStatus = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
+    if (!EFI_ERROR (GopStatus) && (Gop != NULL)) {
+      Fill.Red = 0; Fill.Green = 0; Fill.Blue = 0; Fill.Reserved = 0;
+      Gop->Blt (Gop, &Fill, EfiBltVideoFill, 0, 0, 0, 0,
+                Gop->Mode->Info->HorizontalResolution,
+                Gop->Mode->Info->VerticalResolution, 0);
+    }
+  }
+  if ((gST != NULL) && (gST->ConOut != NULL)) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+  }
+
+  __asm volatile ("mrs x0, sctlr_el1\n bic x0, x0, #2\n msr sctlr_el1, x0\n isb" ::: "x0", "memory");
+
   ExitData     = NULL;
   ExitDataSize = 0;
   Status       = gBS->StartImage (LoadedImage, &ExitDataSize, &ExitData);
-  WinPePrint (L"[B7] StartImage: %r\n", Status);
   if (ExitData != NULL) {
     FreePool (ExitData);
   }
