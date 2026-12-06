@@ -32,7 +32,6 @@
 
 [Protocols]
   gEmbeddedMmcHostProtocolGuid
-  gEfiBlockIoProtocolGuid
 
 [Depex]
   TRUE
