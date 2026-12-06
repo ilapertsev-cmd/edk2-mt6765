@@ -7,6 +7,7 @@
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PcdLib.h>
+#include <Library/SerialPortLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <PiDxe.h>
@@ -237,6 +238,42 @@ SimpleFbDxeInitialize(
            MipiFrameBufferWidth,
            MipiFrameBufferHeight,
            LineLength));
+  }
+
+  // Probe the real framebuffer address and pitch that LK programmed into
+  // DISP_OVL0.  The PCD is only a fallback — writing pixels to the wrong
+  // physical address shows garbage for one frame and then trips the watchdog.
+  //
+  UINT32 ProbeAddr   = Mt6765ProbeFrameBuffer ();
+  UINT32 ProbePitch  = Mt6765ProbePitch ();
+
+  if (ProbeAddr != 0 && ProbeAddr != MipiFrameBufferAddr) {
+    DEBUG ((EFI_D_WARN,
+            "SimpleFbDxe: OVL0_ADDR0=0x%08X PCD=0x%08X; using hardware address\n",
+            ProbeAddr, MipiFrameBufferAddr));
+    MipiFrameBufferAddr = ProbeAddr;
+  } else {
+    DEBUG ((EFI_D_INFO,
+            "SimpleFbDxe: OVL0_ADDR0=0x%08X PCD=0x%08X\n",
+            ProbeAddr, MipiFrameBufferAddr));
+  }
+
+  if (ProbePitch != 0) {
+    LineLength = ProbePitch;
+    DEBUG ((EFI_D_INFO,
+            "SimpleFbDxe: OVL0_PITCH0=0x%08X -> LineLength=%u\n",
+            ProbePitch, LineLength));
+  }
+
+  if (MipiFrameBufferWidth != 720 ||
+      MipiFrameBufferHeight != 1600 ||
+      LineLength != (FB_PIXELS_PER_SCANLINE * FB_BYTES_PER_PIXEL)) {
+    DEBUG ((EFI_D_WARN,
+            "SimpleFbDxe: unexpected dandelion mode: base=0x%08X %ux%u stride=%u\n",
+            MipiFrameBufferAddr,
+            MipiFrameBufferWidth,
+            MipiFrameBufferHeight,
+            LineLength));
   }
 
   if (mDisplay.Mode == NULL) {

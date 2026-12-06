@@ -19,6 +19,7 @@
 #define MT6765_DISP_RDMA0_BASE     (0x1400D000U)
 #define MT6765_DISP_WDMA0_BASE     (0x1400E000U)
 #define MT6765_DSI0_BASE           (0x14014000U)
+#define MT6765_WDT_BASE            (0x10007000U)
 
 // DISP_OVL registers
 #define MT6765_OVL_EN              (MT6765_DISP_OVL0_BASE + 0x00CU)
@@ -28,6 +29,16 @@
 #define MT6765_OVL_CON             (MT6765_DISP_OVL0_BASE + 0x030U)
 #define MT6765_OVL_ADDR0           (MT6765_DISP_OVL0_BASE + 0x040U)
 #define MT6765_OVL_PITCH0          (MT6765_DISP_OVL0_BASE + 0x044U)
+
+// WDT registers
+#define MT6765_WDT_MODE            (MT6765_WDT_BASE + 0x00U)
+#define MT6765_WDT_LENGTH          (MT6765_WDT_BASE + 0x04U)
+#define MT6765_WDT_RESTART         (MT6765_WDT_BASE + 0x08U)
+#define MT6765_WDT_STATUS          (MT6765_WDT_BASE + 0x0CU)
+#define MT6765_WDT_INTERVAL        (MT6765_WDT_BASE + 0x10U)
+#define MT6765_WDT_SWSYST          (MT6765_WDT_BASE + 0x14U)
+#define MT6765_WDT_NONRST_REG      (MT6765_WDT_BASE + 0x18U)
+#define MT6765_WDT_RESTART2        (MT6765_WDT_BASE + 0x1CU)
 
 // DISP_RDMA registers
 #define MT6765_RDMA_GLOBAL_CON     (MT6765_DISP_RDMA0_BASE + 0x010U)
@@ -69,35 +80,43 @@ Mt6765ProbeFrameBuffer (
 }
 
 //
+// Read the pitch that LK programmed into OVL0_PITCH0 (bits [11:0] are the
+// bytes-per-scanline; BIT28 is the const-blend bit we set once and leave).
+//
+STATIC
+UINT32
+Mt6765ProbePitch (
+  VOID
+  )
+{
+  UINT32 Pitch = MmioRead32 (MT6765_OVL_PITCH0);
+
+  return (Pitch & 0x0FFFU);
+}
+
+//
 // Clean the frame buffer out of the CPU cache and re-arm the OVL0 -> RDMA0 ->
 // DSI0 pipeline so that the panel latches a new frame.  On dandelion the panel
 // runs in DSI command mode: nothing is refreshed until DSI_START is kicked,
 // which is why LK's logo stays on screen forever otherwise.
 //
+// NOTE: we do NOT touch OVL0_ADDR0 / OVL0_PITCH0 / OVL0_ROI_SIZE here — LK
+// already programmed them with the real framebuffer address and pitch, and
+// overwriting them with a (possibly wrong) constant showed garbage for one
+// frame and then tripped the MTK watchdog.  Only re-arm RDMA0 and pulse
+// DSI_START so the panel latches whatever LK's buffer currently holds.
+//
 STATIC
 VOID
 Mt6765DisplayKick (
-  IN UINT32 FrameBufferBase,
-  IN UINT32 Stride,
-  IN UINT32 Width,
-  IN UINT32 Height
+  IN UINT32 FrameBufferBase
   )
 {
-  if ((FrameBufferBase == 0) || (Stride == 0) || (Width == 0) || (Height == 0)) {
+  if (FrameBufferBase == 0) {
     return;
   }
 
-  // Layer 0 of OVL0 covers the whole panel and points at our frame buffer.
-  MmioWrite32 (MT6765_OVL_ADDR0,
-               FrameBufferBase);
-  MmioWrite32 (MT6765_OVL_PITCH0,
-               (Stride & 0x0FFFFFFFU) | MT6765_OVL_PITCH_CONST_BLEND);
-  MmioWrite32 (MT6765_OVL_ROI_SIZE,
-               ((Height & 0xFFFFU) << 16) | (Width & 0xFFFFU));
-  MmioOr32 (MT6765_OVL_SRC_CON, 0x1U);
-  MmioOr32 (MT6765_OVL_EN, 0x1U);
-
-  // RDMA0 fetches the frame from the same address and feeds DSI0.
+  // RDMA0 fetches the frame from the LK framebuffer address.
   MmioWrite32 (MT6765_RDMA_MEM_START_ADDR, FrameBufferBase);
   MmioOr32 (MT6765_RDMA_GLOBAL_CON, MT6765_RDMA_CON_ENGINE_EN);
   // Latch the shadow registers that were just written.
@@ -135,7 +154,36 @@ Mt6765DisplayFlush (
     (UINTN)Stride * Height
     );
 
-  Mt6765DisplayKick (FrameBufferBase, Stride, Width, Height);
+  Mt6765DisplayKick (FrameBufferBase);
+}
+
+//
+// MTK hardware watchdog at 0x10007000.  Refresh it so a long stall / flush
+// does not cause a reboot back to the LK Redmi logo.
+//
+STATIC
+VOID
+Mt6765WatchdogRefresh (
+  VOID
+  )
+{
+  MmioWrite32 (MT6765_WDT_RESTART, 0x1971U);
+  MmioWrite32 (MT6765_WDT_RESTART2, 0x1971U);
+  MemoryFence ();
+}
+
+//
+// Disable the MTK hardware watchdog so it cannot reboot the phone while UEFI
+// is sitting idle.
+//
+STATIC
+VOID
+Mt6765WatchdogDisable (
+  VOID
+  )
+{
+  MmioWrite32 (MT6765_WDT_MODE, 0x0U);
+  MemoryFence ();
 }
 
 #endif // MT6765_DISPLAY_TRIGGER_H
