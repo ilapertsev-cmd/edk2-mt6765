@@ -160,6 +160,11 @@ try {
     Invoke-BcdEdit /store $bcd /set $loaderId nointegritychecks yes
     Invoke-BcdEdit /store $bcd /set $loaderId testsigning yes
     Invoke-BcdEdit /store $bcd /set $loaderId nx OptIn
+    # Fixes for 720px screen to enable GUI boot and progress display
+    Invoke-BcdEdit /store $bcd /set $loaderId sos on
+    Invoke-BcdEdit /store $bcd /set $loaderId bootlog yes
+    Invoke-BcdEdit /store $bcd /set $loaderId graphicsmodedisabled no
+    Invoke-BcdEdit /store $bcd /set $loaderId highestmode yes
     Invoke-BcdEdit /store $bcd /set "{bootmgr}" default $loaderId
     Invoke-BcdEdit /store $bcd /set "{bootmgr}" displayorder $loaderId
     Invoke-BcdEdit /store $bcd /set "{bootmgr}" timeout 2

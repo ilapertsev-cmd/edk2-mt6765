@@ -1176,6 +1176,9 @@ WinPeBootViaFileSystem (
   if (ExitData != NULL) {
     FreePool (ExitData);
   }
+  WinPePrint (L"[A5] StartImage returned: %r\n", Status);
+  // Pause 15 seconds
+  gBS->Stall(15000000);
 
   return Status;
 }
@@ -2234,6 +2237,9 @@ WinPeBootViaFat32Parser (
   if (ExitData != NULL) {
     FreePool (ExitData);
   }
+  WinPePrint (L"[A5] StartImage returned: %r\n", Status);
+  // Pause 15 seconds
+  gBS->Stall(15000000);
 
   return Status;
 }
