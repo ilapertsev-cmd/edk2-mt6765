@@ -117,6 +117,29 @@ try {
     Copy-Item (Join-Path $arm64Root "Media\Boot\boot.sdi") (Join-Path $bootDir "boot.sdi") -Force
     Copy-Item $minWim (Join-Path $sourcesDir "boot.wim") -Force
 
+    # Copy boot graphics assets (Fonts and Resources) from ADK to the WinPE image
+    # These are required for Windows graphical boot (logo + spinner) to work
+    $fontsSrc = Join-Path $arm64Root "Media\EFI\Microsoft\Boot\Fonts"
+    $resourcesSrc = Join-Path $arm64Root "Media\EFI\Microsoft\Boot\Resources"
+    $fontsDst = Join-Path $efiMicrosoftBootDir "Fonts"
+    $resourcesDst = Join-Path $efiMicrosoftBootDir "Resources"
+
+    if (Test-Path $fontsSrc) {
+        Write-Host "Copying boot fonts from $fontsSrc to $fontsDst"
+        New-Item -ItemType Directory -Force $fontsDst | Out-Null
+        Copy-Item (Join-Path $fontsSrc "*") $fontsDst -Recurse -Force
+    } else {
+        Write-Warning "Boot fonts directory not found at $fontsSrc"
+    }
+
+    if (Test-Path $resourcesSrc) {
+        Write-Host "Copying boot resources from $resourcesSrc to $resourcesDst"
+        New-Item -ItemType Directory -Force $resourcesDst | Out-Null
+        Copy-Item (Join-Path $resourcesSrc "*") $resourcesDst -Recurse -Force
+    } else {
+        Write-Warning "Boot resources directory not found at $resourcesSrc"
+    }
+
     $bcd = Join-Path $efiMicrosoftBootDir "BCD"
     Remove-Item $bcd -Force -ErrorAction SilentlyContinue
     Invoke-BcdEdit /createstore $bcd
