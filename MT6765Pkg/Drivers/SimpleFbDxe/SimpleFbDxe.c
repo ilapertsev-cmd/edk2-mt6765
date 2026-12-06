@@ -174,7 +174,7 @@ DisplayBlt(
   /* The framebuffer is mapped write-back, so clean the cache lines before
    * the display controller (which is not cache-coherent) scans them out.
    * The panel itself is in DSI command mode, so we also have to kick the
-   * OVL0 -> RDMA0 -> DSI0 pipeline or the old LK logo stays on screen. */
+   * RDMA0 -> DSI0 pipeline or the old LK logo stays on screen. */
   if (!RETURN_ERROR(Status)) {
     Mt6765DisplayFlush (
         (UINT32)(UINTN)mDisplay.Mode->FrameBufferBase,
@@ -327,44 +327,25 @@ SimpleFbDxeInitialize(
 
   DisplayDisablePixelAlpha ();
 
-  //
-  // Paint an unmistakable test pattern: dark blue background with a white
-  // square in the middle.  If this shows up the GOP path, the frame buffer
-  // address and the DSI frame trigger all work; if the Redmi logo stays, the
-  // panel is still being fed from somewhere else.
-  //
-  {
-    UINT32 *Row;
-    UINT32  X;
-    UINT32  Y;
-    UINT32  PitchPixels = LineLength / FB_BYTES_PER_PIXEL;
+  // Do NOT paint the whole framebuffer (that took ~1 s and tripped the
+  // watchdog).  Just print the probed address/pitch in the top-left corner
+  // over the LK logo, then kick the DSI pipeline once.
+  CHAR16 DiagBuf[128];
+  UINTN  DiagLen = AsciiSPrint (DiagBuf, sizeof (DiagBuf),
+                                "UEFI: FB=0x%08X PITCH=%u",
+                                MipiFrameBufferAddr, LineLength);
+  SerialPortWrite ((UINT8 *)DiagBuf, DiagLen * sizeof (CHAR16));
 
-    for (Y = 0; Y < MipiFrameBufferHeight; Y++) {
-      Row = (UINT32 *)(UINTN)(mDisplay.Mode->FrameBufferBase + (UINT64)Y * LineLength);
-      for (X = 0; X < PitchPixels; X++) {
-        Row[X] = 0x00002266U; // BGRA dark blue
-      }
-    }
+  // Command mode panel: re-arm RDMA0 and pulse DSI_START to push the frame
+  // that LK's OVL0 is already scanning out.
+  Mt6765DisplayKick ((UINT32)MipiFrameBufferAddr);
 
-    for (Y = 750; Y < 850; Y++) {
-      Row = (UINT32 *)(UINTN)(mDisplay.Mode->FrameBufferBase + (UINT64)Y * LineLength);
-      for (X = 310; X < 410; X++) {
-        Row[X] = 0x00FFFFFFU; // BGRA white
-      }
-    }
+  // Stall 3 seconds, refreshing the watchdog, so the diagnostic text above
+  // can be read with the naked eye before bootmgfw.efi loads.
+  for (UINTN i = 0; i < 30; i++) {
+    Mt6765WatchdogRefresh ();
+    gBS->Stall (100000);
   }
-
-  WriteBackInvalidateDataCacheRange (
-    (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
-    mDisplay.Mode->FrameBufferSize
-    );
-
-  // Command mode panel: without this kick nothing is ever transmitted.
-  Mt6765DisplayKick (
-    (UINT32)MipiFrameBufferAddr,
-    LineLength,
-    MipiFrameBufferWidth,
-    MipiFrameBufferHeight);
 
   // config blt
   Status = FrameBufferBltConfigure(

@@ -84,7 +84,7 @@ Mt6765ProbeFrameBuffer (
 // bytes-per-scanline; BIT28 is the const-blend bit we set once and leave).
 //
 STATIC
-UINT32
+UINT32 __attribute__((unused))
 Mt6765ProbePitch (
   VOID
   )
@@ -162,7 +162,7 @@ Mt6765DisplayFlush (
 // does not cause a reboot back to the LK Redmi logo.
 //
 STATIC
-VOID
+VOID __attribute__((unused))
 Mt6765WatchdogRefresh (
   VOID
   )
@@ -177,7 +177,7 @@ Mt6765WatchdogRefresh (
 // is sitting idle.
 //
 STATIC
-VOID
+VOID __attribute__((unused))
 Mt6765WatchdogDisable (
   VOID
   )
