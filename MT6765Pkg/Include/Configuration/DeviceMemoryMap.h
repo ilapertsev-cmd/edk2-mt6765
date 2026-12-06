@@ -85,8 +85,10 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
     /* Preserve the fixed WinPE RAM-disk window for a preloaded image. */
     { "WinPE RAM Disk",        0x6AC50000, 0x14000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN }, /*  320 MB */
 
-    /* LK framebuffer carve-out; PcdMipiFrameBufferAddress = 0x7EC50000 */
-    { "Display Reserved",      0x7EC50000, 0x013B0000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN   },
+    /* LK framebuffer carve-out; PcdMipiFrameBufferAddress = 0x7EC50000
+     * Must be MemoryMappedIO with WRITE_COMBINEABLE for display controller
+     * to see CPU writes without explicit cache maintenance. */
+    { "Display Reserved",      0x7EC50000, 0x013B0000, AddMem, MMAP_IO, WRITE_COMBINEABLE, MmIO,   NS_DEVICE        },
 
     /* Upper 1 GB of the 2 GB DDR */
     { "HLOS Extended",         0x80000000, 0x40000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*    1 GB */

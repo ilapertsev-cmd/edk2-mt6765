@@ -304,5 +304,26 @@ SimpleFbDxeInitialize(
 
   ASSERT_EFI_ERROR(Status);
 
+  //
+  // Draw a test pattern to verify GOP framebuffer is working correctly.
+  // Dark blue background (0xFF002266) with a bright white 100x100 square
+  // at exact center (X=310, Y=750 for 720x1600).
+  //
+  if (!EFI_ERROR(Status)) {
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL DarkBlue = {0x66, 0x22, 0x00, 0xFF};
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL White    = {0xFF, 0xFF, 0xFF, 0xFF};
+
+    // Fill entire screen with dark blue
+    mDisplay.Blt(&mDisplay, &DarkBlue, EfiBltVideoFill, 0, 0, 0, 0,
+                 MipiFrameBufferWidth, MipiFrameBufferHeight, 0);
+    // Draw white square at center: (720-100)/2 = 310, (1600-100)/2 = 750
+    mDisplay.Blt(&mDisplay, &White, EfiBltVideoFill, 0, 0, 310, 750, 100, 100, 0);
+
+    // Ensure display controller sees the updates
+    WriteBackInvalidateDataCacheRange(
+        (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
+        mDisplay.Mode->FrameBufferSize);
+  }
+
   return Status;
 }
