@@ -78,7 +78,7 @@
 // the CPU exception dump below it so the first lines are never hidden.
 //
 #define WINPE_CONSOLE_TOP_MARGIN     15
-#define WINPE_CONSOLE_LOG_MAX_ROW    43
+#define WINPE_CONSOLE_LOG_MAX_ROW    40
 #define WINPE_CONSOLE_GLYPH_WIDTH    8
 #define WINPE_CONSOLE_GLYPH_HEIGHT   19
 
@@ -89,10 +89,8 @@
 #define WINPE_FB_DEFAULT_HEIGHT      1600U
 #define WINPE_PROGRESS_BAR_WIDTH     500U
 #define WINPE_PROGRESS_BAR_HEIGHT    30U
-#define WINPE_PROGRESS_BAR_Y         850U
 #define WINPE_PROGRESS_BORDER_PX     2U
-#define WINPE_PROGRESS_STATUS_ROW    48U
-#define WINPE_PROGRESS_STATUS_Y      895U
+#define WINPE_PROGRESS_STATUS_GAP    12U
 #define WINPE_PROGRESS_STATUS_H      64U
 
 //
@@ -584,6 +582,7 @@ WinPeDrawProgressInternal (
   UINTN       FillW;
   UINTN       Index;
   UINTN       LineLen;
+  UINTN       StatusY;
   UINTN       StatusRow;
   UINTN       StatusCol;
   INT32       SavedCol;
@@ -616,7 +615,7 @@ WinPeDrawProgressInternal (
 
   BarH = WINPE_PROGRESS_BAR_HEIGHT;
   BarX = (ScreenWidth > BarW) ? ((ScreenWidth - BarW) / 2) : 0;
-  BarY = (ScreenHeight > (WINPE_PROGRESS_BAR_Y + 120)) ? WINPE_PROGRESS_BAR_Y : (ScreenHeight / 2);
+  BarY = (ScreenHeight > BarH) ? ((ScreenHeight - BarH) / 2) : 0;
 
   //
   // White frame (2 px) + black interior + Windows Blue (0x000078D4) or Error
@@ -659,7 +658,8 @@ WinPeDrawProgressInternal (
 
   LineLen = AsciiSPrint (StatusLine, sizeof (StatusLine), "[%3u%%] %a", (UINT32)Percent, StepText);
 
-  WinPeGopFillRect (0, WINPE_PROGRESS_STATUS_Y, ScreenWidth, WINPE_PROGRESS_STATUS_H, 0x00, 0x00, 0x00);
+  StatusY = BarY + BarH + WINPE_PROGRESS_STATUS_GAP;
+  WinPeGopFillRect (0, StatusY, ScreenWidth, WINPE_PROGRESS_STATUS_H, 0x00, 0x00, 0x00);
 
   if (!mSerialFallback && (mActiveConOut != NULL) && (mActiveConOut->Mode != NULL)) {
     UINTN  Cols;
@@ -667,7 +667,7 @@ WinPeDrawProgressInternal (
 
     SavedCol  = mActiveConOut->Mode->CursorColumn;
     SavedRow  = mActiveConOut->Mode->CursorRow;
-    StatusRow = WINPE_PROGRESS_STATUS_ROW;
+    StatusRow = (StatusY + WINPE_CONSOLE_GLYPH_HEIGHT - 1) / WINPE_CONSOLE_GLYPH_HEIGHT;
     Cols      = ScreenWidth / WINPE_CONSOLE_GLYPH_WIDTH;
     Rows      = ScreenHeight / WINPE_CONSOLE_GLYPH_HEIGHT;
 
