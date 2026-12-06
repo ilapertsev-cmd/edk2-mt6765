@@ -108,20 +108,22 @@
 
   #
   # ARM General Interrupt Controller
-  # MT6765 has a GICv3: distributor at 0x0C000000, redistributors at 0x0C080000.
   #
-  # The stock Redmi 9A device tree (blobs/dtb) describes the block as
+  # The stock Redmi 9A device tree (blobs/dtb, node
+  # /interrupt-controller@0c000000) is authoritative for the MT6765 GICv3
+  # layout:
   #   GICD 0x0C000000 / 0x00040000
   #   GICR 0x0C100000 / 0x00200000
-  # This platform keeps the long standing 0x0C080000 / 1 MiB discovery range:
-  # it is the value EDK2's ArmGicDxe has been using on this board, and the
-  # WinPeRamDiskDxe driver prints the GICR_TYPER of both the configured base and
-  # the device tree base on every boot so the choice can be verified on the
-  # phone without reflashing.
+  #
+  # The old 0x0C080000 value is NOT a redistributor base.  ArmGicDxe could
+  # read a zero TYPER there and quietly leave every interrupt masked, which
+  # still lets polling-only UEFI boot but makes Windows read a wrong
+  # GICC.GicRBase from the MADT and die during HAL/GIC initialisation.
+  # Keep the PCD, the MADT GICR structure and WinPeRamDiskDxe in sync.
   #
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x0C000000
   gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x00000000
-  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x0C080000
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x0C100000
 
   #
   # No SBSA generic watchdog is implemented: GTDT must advertise zero platform
@@ -253,6 +255,7 @@
   # Register a preloaded WinPE RAM disk before BDS enumerates boot options.
   #
   MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
+  MT6765Pkg/Drivers/PlatformRngDxe/PlatformRngDxe.inf
   MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
 
   #

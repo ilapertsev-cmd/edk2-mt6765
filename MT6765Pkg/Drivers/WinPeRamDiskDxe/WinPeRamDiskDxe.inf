@@ -38,6 +38,7 @@
 [Protocols]
   gEfiBlockIoProtocolGuid
   gEfiRamDiskProtocolGuid
+  gEfiRngProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
 
 [Depex]

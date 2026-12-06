@@ -74,17 +74,16 @@
   //   GICD : 0x0C000000, aperture 0x00040000
   //   GICR : 0x0C100000, aperture 0x00200000 (16 frames, we only use 8)
   //
-  // The platform configures PcdGicRedistributorsBase = 0x0C080000 and a 1 MiB
-  // discovery range (0x100000 = 8 frames x 0x20000), which is what EDK2's
-  // ArmGicDxe consumed while bringing this board up.  The GICC structures below
-  // hand every core its OWN redistributor frame (base + index * 0x20000) so
-  // Windows never sees eight CPUs pointing at the same redistributor.
+  // The platform configures PcdGicRedistributorsBase = 0x0C100000 (the value
+  // from the stock device tree) and a 1 MiB discovery range
+  // (0x100000 = 8 frames x 0x20000).  The GICC structures below hand every
+  // core its OWN redistributor frame (base + index * 0x20000) so Windows
+  // never sees eight CPUs pointing at the same redistributor.
   //
-  // NOTE: if a GICv3 bring-up failure is ever observed on real hardware, the
-  // only two lines to change are PcdGicRedistributorsBase in MT6765Pkg.dsc and
-  // the discovery range base below (0x0C100000 / 0x00200000 per the device
-  // tree).  WinPeRamDiskDxe prints the GICR_TYPER value of the configured base
-  // at boot so the choice can be verified on the phone.
+  // The previous 0x0C080000 base was not a real redistributor frame: Windows
+  // read GICC.GicRBase pointing outside the GICR aperture and crashed while
+  // initialising the GIC.  Keep this in sync with MT6765Pkg.dsc and
+  // WinPeRamDiskDxe.
   //
   #define MT6765_GICR_STRIDE  0x00020000
 

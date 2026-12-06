@@ -41,6 +41,7 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/RamDisk.h>
+#include <Protocol/Rng.h>
 #include <Protocol/SimpleFileSystem.h>
 
 #include <Uefi/UefiGpt.h>
@@ -72,6 +73,12 @@
 #define WINPE_DIAG_BUFFER_CHARS      320
 
 //
+// The Redmi 9A panel has a notch at the top edge.  Start every WinPE log and
+// the CPU exception dump below it so the first lines are never hidden.
+//
+#define WINPE_CONSOLE_TOP_MARGIN     15
+
+//
 // FAT32 parser limits.
 //
 #define WINPE_LFN_MAX_CHARS          260
@@ -92,12 +99,13 @@
 #define WINPE_FAT_ATTR_DIRECTORY     0x10
 
 //
-// GIC redistributor bases used by the ACPI MADT.  WINPE_GICR_BASE must match
-// gArmTokenSpaceGuid.PcdGicRedistributorsBase in MT6765Pkg.dsc; the device
-// tree of the Redmi 9A documents WINPE_GICR_BASE_DT instead.
+// GIC redistributor base used by the ACPI MADT.  WINPE_GICR_BASE must match
+// gArmTokenSpaceGuid.PcdGicRedistributorsBase in MT6765Pkg.dsc and the device
+// tree of the Redmi 9A (/interrupt-controller@0c000000): 0x0C100000, 2 MiB.
+// 0x0C080000 is not a redistributor frame and makes Windows read a bogus
+// GICC.GicRBase from the MADT.
 //
-#define WINPE_GICR_BASE              0x0C080000ULL
-#define WINPE_GICR_BASE_DT           0x0C100000ULL
+#define WINPE_GICR_BASE              0x0C100000ULL
 #define WINPE_GICR_TYPER_OFFSET      0x0008
 
 STATIC BOOLEAN  mSerialFallback;
@@ -201,11 +209,16 @@ WinPePrepareConsole (
   )
 {
   EFI_STATUS  Status;
+  UINTN       Index;
 
   mSerialFallback = TRUE;
 
   if ((gST == NULL) || (gST->ConOut == NULL)) {
     SerialPortInitialize ();
+    for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
+      SerialPortWrite ((UINT8 *)"\r\n", 2);
+    }
+
     return;
   }
 
@@ -223,7 +236,26 @@ WinPePrepareConsole (
 
   if (EFI_ERROR (Status)) {
     SerialPortInitialize ();
+    for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
+      SerialPortWrite ((UINT8 *)"\r\n", 2);
+    }
+
     return;
+  }
+
+  //
+  // Keep the first lines clear of the panel cutout.
+  //
+  for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
+    Status = gST->ConOut->OutputString (gST->ConOut, L"\r\n");
+    if (EFI_ERROR (Status)) {
+      SerialPortInitialize ();
+      for (Index = 0; Index < WINPE_CONSOLE_TOP_MARGIN; Index++) {
+        SerialPortWrite ((UINT8 *)"\r\n", 2);
+      }
+
+      return;
+    }
   }
 
   mSerialFallback = FALSE;
@@ -298,6 +330,27 @@ WinPeReportBlockIo (
 }
 
 /**
+  Report whether the Windows Boot Manager entropy source is available.
+
+  Windows bootmgfw/bootaa64.efi queries EFI_RNG_PROTOCOL very early.  The
+  platform installs PlatformRngDxe before this driver runs, so the line below
+  must print EFI_SUCCESS.
+**/
+STATIC
+VOID
+WinPeReportRng (
+  VOID
+  )
+{
+  EFI_STATUS        Status;
+  EFI_RNG_PROTOCOL  *Rng;
+
+  Rng    = NULL;
+  Status = gBS->LocateProtocol (&gEfiRngProtocolGuid, NULL, (VOID **)&Rng);
+  WinPePrint (L"[0] EFI_RNG_PROTOCOL: %r, instance %p\n", Status, Rng);
+}
+
+/**
   Report the identification register of the GIC redistributor that the ACPI
   MADT advertises.  GICR_TYPER is a read-only register at offset 0x0008 of the
   redistributor frame (bits 63:32 hold the affinity, bit 0 is the LAST flag), so
@@ -326,12 +379,8 @@ WinPeReportGicRedistributor (
     );
 
   if ((Typer == 0) || (Typer == 0xFFFFFFFFFFFFFFFFULL)) {
-    WinPePrint (L"[0] WARNING: no GIC redistributor answers at the MADT base.\n");
-    WinPePrint (
-      L"[0] The stock device tree puts GICR at 0x%Lx (2 MiB): change\n",
-      (UINT64)WINPE_GICR_BASE_DT
-      );
-    WinPePrint (L"[0] PcdGicRedistributorsBase and the MADT GICR entry if needed.\n");
+    WinPePrint (L"[0] WARNING: no GIC redistributor answers at 0x%Lx.\n", (UINT64)WINPE_GICR_BASE);
+    WinPePrint (L"[0] Windows will get invalid GICC.GicRBase values from the MADT.\n");
   }
 }
 
@@ -2199,6 +2248,7 @@ WinPeRamDiskEntryPoint (
 
   EfiBootManagerConnectAll ();
   WinPeReportGicRedistributor ();
+  WinPeReportRng ();
   WinPeReportBlockIo ();
 
   Status = WinPeFindCachePartitionWithRetry (&DiskIo, &CacheStartLba);

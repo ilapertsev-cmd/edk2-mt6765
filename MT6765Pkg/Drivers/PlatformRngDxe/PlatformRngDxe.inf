@@ -1,0 +1,46 @@
+## @file
+#  Minimal EFI_RNG_PROTOCOL implementation for the Redmi 9A.
+#
+#  Windows Boot Manager (bootaa64.efi / bootmgfw.efi) asks for the UEFI random
+#  number generator during its early initialisation.  The MT6765 does not
+#  implement the ARM SMCCC TRNG interface and Cortex-A53 has no RNDR
+#  instruction, so neither SecurityPkg/RngDxe nor BaseRngLib can provide the
+#  protocol on this board.  This driver installs EFI_RNG_PROTOCOL with the
+#  "raw" algorithm and mixes the free-running architected counter with
+#  per-call address/counter jitter.  The output is only boot-time entropy, not
+#  a cryptographic DRBG.
+#
+#  Copyright (c) 2026, the edk2-mt6765 contributors.
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = PlatformRngDxe
+  FILE_GUID                      = ebdd60a6-b6c3-4cc8-b7d6-526db311f156
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = PlatformRngDxeEntryPoint
+
+[Sources]
+  PlatformRngDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Guids]
+  gEfiRngAlgorithmRaw
+
+[Protocols]
+  gEfiRngProtocolGuid
+
+[Depex]
+  TRUE

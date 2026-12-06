@@ -171,6 +171,12 @@ READ_LOCK_STATUS   = TRUE
   INF RuleOverride = ACPITABLE MT6765Pkg/AcpiTables/AcpiTables.inf
 
   #
+  # EFI_RNG_PROTOCOL for Windows Boot Manager (must be dispatched before
+  # WinPeRamDiskDxe, which never returns once it hands control to bootaa64.efi).
+  #
+  INF MT6765Pkg/Drivers/PlatformRngDxe/PlatformRngDxe.inf
+
+  #
   # Register a preloaded WinPE RAM disk before BDS enumerates boot options.
   #
   INF MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
